@@ -410,6 +410,7 @@ function zeichneBlatt() {
   const [art, ...rest] = ziel.split('-'), id = rest.join('-');
   document.body.classList.toggle('offen', ['neu', 'melden', 'bearbeiten', 'aufgabe', ...Object.keys(SEITEN)].includes(art));
   if (neu) b.scrollTop = 0;
+  if (art !== 'qr') $('#druckformat')?.remove(); // Etikettenformat gilt nur für die QR-Seite
   if (art === 'neu' || art === 'bearbeiten' || art === 'melden') { if (neu || !formular) zeigeFormular(art, id); return; } // laufende Eingaben nie überschreiben
   formular = null;
   if (SEITEN[art]) { if (neu) { letztesBlatt = ''; SEITEN[art](id); } return; }
@@ -779,12 +780,30 @@ function zeigeOrte() {
     catch (x) { f.textContent = x.message; k.disabled = false; }
   };
 }
+const QR_FORMATE = [['a4-klein', 'A4, klein (5 je Zeile)'], ['a4-mittel', 'A4, mittel (3 je Zeile)'], ['a4-gross', 'A4, groß (1 je Seite, als Aushang)'],
+  ['dymo-57x32', 'Dymo-Etikett 57 × 32 mm (11354)', '57mm 32mm'], ['dymo-89x36', 'Dymo-Etikett 89 × 36 mm (99012)', '89mm 36mm'], ['dymo-89x28', 'Dymo-Etikett 89 × 28 mm (99010)', '89mm 28mm'],
+  ['dymo-101x54', 'Dymo-Etikett 101 × 54 mm (99014)', '101mm 54mm'], ['dymo-25x25', 'Dymo-Etikett 25 × 25 mm (S0929120)', '25mm 25mm']];
+/* Legt Papierformat und Seitenumbruch für den Druck fest: A4-Bogen oder ein Etikett je Seite */
+function qrDruck(format) {
+  const f = QR_FORMATE.find(x => x[0] === format) || QR_FORMATE[1];
+  let s = $('#druckformat');
+  if (!s) { s = document.createElement('style'); s.id = 'druckformat'; document.head.append(s); }
+  const [b, h] = (f[2] || '').split(' ');
+  // Etiketten: eine Seite je Code, einen Hauch kleiner als das Etikett, damit nichts auf die nächste Seite rutscht
+  s.textContent = f[2] ? `@page{size:${f[2]};margin:0}@media print{#blatt>h2{display:none}.qrgitter{display:block;margin:0}.qrkarte{border:0;width:calc(${b} - .6mm);height:calc(${h} - .6mm)}.qrkarte:not(:last-child){break-after:page}}`
+    : '@page{size:A4;margin:12mm}' + (f[0] === 'a4-gross' ? '@media print{#blatt>h2{display:none}.qrgitter{display:block;margin:0}.qrkarte{border:0;margin:20mm auto 0}.qrkarte:not(:last-child){break-after:page}}' : '');
+  return f;
+}
 function zeigeQr(id) {
   if (stand.ich.rolle !== 'admin') return gesperrt();
+  const f = qrDruck(lager.hole('qrformat', 'a4-mittel'));
   const l = id === 'alle' ? [...stand.orte].sort((x, y) => ETAGEN.indexOf(x.etage) - ETAGEN.indexOf(y.etage) || x.name.localeCompare(y.name, 'de')) : stand.orte.filter(x => x.id === id);
-  $('#blatt').innerHTML = kopf(id === 'alle' ? 'QR-Codes' : 'QR-Code', 'orte') + (l.length ? `<div class="reihe nichtdrucken" style="margin-top:0">${druckKnopf()}</div>
-    ${DEMO ? '<p class="klein nichtdrucken" style="margin-top:8px">In der Demo führen die Codes noch ins Leere. In der eingerichteten App öffnen sie die Meldung für den Ort.</p>' : ''}
-    <div class="qrgitter">${l.map(x => `<div class="qrkarte">${qrBild(meldeAdresse(x.id))}<strong>${esc(x.name)}</strong><span>Etwas defekt? Code scannen und melden.</span></div>`).join('')}</div>` : '<p class="leer">Diesen Ort gibt es nicht mehr.</p>');
+  $('#blatt').innerHTML = kopf(id === 'alle' ? 'QR-Codes' : 'QR-Code', 'orte') + (l.length ? `<div class="nichtdrucken"><label>Format<select id="qr-format">${QR_FORMATE.map(x => `<option value="${x[0]}">${x[1]}</option>`).join('')}</select></label>
+    <p class="klein" style="margin:8px 0 12px">${f[2] ? 'Für den LabelWriter: im Druckdialog den Dymo-Drucker und dieses Etikett wählen, Ränder „Keine“, Skalierung 100 %. Jeder Code kommt auf ein eigenes Etikett.' : 'Die Vorschau zeigt die Codes in Druckgröße.'}${f[0] === 'dymo-25x25' || f[0] === 'a4-klein' ? ' Bei dieser Größe muss das Handy zum Scannen nah heran.' : ''}</p>
+    <div class="reihe" style="margin-top:0">${druckKnopf()}</div>
+    ${DEMO ? '<p class="klein" style="margin-top:8px">In der Demo führen die Codes noch ins Leere. In der eingerichteten App öffnen sie die Meldung für den Ort.</p>' : ''}</div>
+    <div class="qrgitter f-${f[0]}${f[2] && f[0] !== 'dymo-25x25' ? ' quer' : ''}">${l.map(x => `<div class="qrkarte"><div class="qrbild">${qrBild(meldeAdresse(x.id))}</div><div class="qrtext"><strong>${esc(x.name)}</strong><span>Etwas defekt? Code scannen und melden.</span></div></div>`).join('')}</div>` : '<p class="leer">Diesen Ort gibt es nicht mehr.</p>');
+  if ($('#qr-format')) { $('#qr-format').value = f[0]; $('#qr-format').onchange = e => { lager.setze('qrformat', e.target.value); zeigeQr(id); }; }
 }
 
 /* ---------- Monatsbericht ---------- */

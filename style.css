@@ -81,8 +81,19 @@ dialog{border:0;border-radius:12px;padding:24px;max-width:min(420px,calc(100vw -
 .stufe{font-weight:600}.stufe.rot{color:var(--rot)}.stufe.gelb{color:var(--warntext)}.stufe.gut{color:var(--ok);font-weight:400}
 .zahlen{display:grid;grid-template-columns:repeat(auto-fit,minmax(130px,1fr));gap:12px;margin:18px 0}.zahlen div{background:var(--flaeche);border-radius:8px;padding:12px 14px}.zahlen b{display:block;font-size:30px;line-height:1.15}
 .balken{display:grid;grid-template-columns:minmax(0,40%) minmax(0,1fr) 2.5em;gap:10px;align-items:center;padding:5px 0}.balken span{overflow-wrap:anywhere}.balken i{display:block;height:14px;background:var(--blau);border-radius:3px;min-width:3px}.balken b{text-align:right}
-.qrgitter{display:grid;grid-template-columns:repeat(auto-fill,minmax(170px,1fr));gap:16px;margin-top:16px}.qrkarte{border:1px solid #9aa7b8;border-radius:8px;padding:14px;text-align:center;display:grid;gap:4px;background:#fff;color:#14202f;break-inside:avoid}.qrkarte svg{width:100%;height:auto;display:block}.qrkarte span{font-size:13px}
-@media print{html,body{height:auto;display:block;background:#fff}#kopf,#links,#hinweis,#update,#meldung,.oben,.nichtdrucken,#frageform{display:none!important}#arbeit{display:block!important}#blatt{position:static!important;display:block!important;overflow:visible;padding:0}.qrgitter{grid-template-columns:repeat(3,1fr)}}
+.qrgitter{display:flex;flex-wrap:wrap;gap:4mm;margin-top:16px}
+.qrkarte{border:1px solid #9aa7b8;border-radius:2mm;background:#fff;color:#14202f;display:flex;flex-direction:column;align-items:center;text-align:center;gap:1.5mm;padding:3mm;max-width:100%;overflow:hidden;break-inside:avoid}
+.qrbild{width:100%}.qrbild svg{display:block;width:100%;height:auto}.qrtext{display:grid;gap:.6mm}.qrtext strong{overflow-wrap:anywhere;line-height:1.15}.qrtext span{line-height:1.2}
+.f-a4-klein .qrkarte{width:33mm;padding:2mm}.f-a4-klein .qrtext{font-size:8pt}.f-a4-klein .qrtext span{font-size:5.5pt}
+.f-a4-mittel .qrkarte{width:58mm}.f-a4-mittel .qrtext{font-size:12pt}.f-a4-mittel .qrtext span{font-size:8pt}
+.f-a4-gross .qrkarte{width:170mm;padding:10mm;gap:6mm}.f-a4-gross .qrtext{font-size:32pt}.f-a4-gross .qrtext span{font-size:16pt}
+.quer .qrkarte{flex-direction:row;text-align:left;border-radius:0;padding:2mm;gap:2.5mm}.quer .qrbild{flex:none;width:auto;height:100%;aspect-ratio:1}.quer .qrbild svg{width:100%;height:100%}
+.f-dymo-57x32 .qrkarte{width:57mm;height:32mm}.f-dymo-57x32 .qrtext{font-size:9pt}.f-dymo-57x32 .qrtext span{font-size:6pt}
+.f-dymo-89x36 .qrkarte{width:89mm;height:36mm}.f-dymo-89x36 .qrtext{font-size:13pt}.f-dymo-89x36 .qrtext span{font-size:8pt}
+.f-dymo-89x28 .qrkarte{width:89mm;height:28mm}.f-dymo-89x28 .qrtext{font-size:12pt}.f-dymo-89x28 .qrtext span{font-size:7.5pt}
+.f-dymo-101x54 .qrkarte{width:101mm;height:54mm;padding:3mm;gap:4mm}.f-dymo-101x54 .qrtext{font-size:17pt}.f-dymo-101x54 .qrtext span{font-size:10pt}
+.f-dymo-25x25 .qrkarte{width:25mm;height:25mm;padding:1mm;gap:.3mm;border-radius:0}.f-dymo-25x25 .qrbild{width:19.5mm}.f-dymo-25x25 .qrtext{font-size:4.5pt;white-space:nowrap}.f-dymo-25x25 .qrtext span{display:none}
+@media print{html,body{height:auto;display:block;background:#fff}#kopf,#links,#hinweis,#update,#meldung,.oben,.nichtdrucken,#frageform{display:none!important}#arbeit{display:block!important}#blatt{position:static!important;display:block!important;overflow:visible!important;padding:0!important}}
 @media(min-width:821px){.nurklein{display:none}}
 @media(max-width:820px){
   h1{font-size:25px}.leise{max-width:40vw;display:block;line-height:26px}
