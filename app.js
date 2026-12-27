@@ -2,6 +2,7 @@
 {
 const DEMO = !SERVER_URL, db = DEMO ? demoDb() : null;
 const VERSION = typeof APP_VERSION === 'string' ? APP_VERSION : '';
+const FASSUNG = VERSION ? 'Hausmeister-App, Version ' + VERSION : '';
 // Als installierbare App läuft die Seite nur von einer echten Web-Adresse mit Manifest
 const ALS_APP = /^https?:$/.test(location.protocol) && !!document.querySelector('link[rel=manifest]');
 const $ = (s, w = document) => w.querySelector(s);
@@ -252,7 +253,7 @@ function abgemeldet(text) {
     <label>PIN<input id="a-pin" type="password" inputmode="numeric" autocomplete="current-password" required></label>
     <p class="fehler" role="alert">${esc(text)}</p><button class="knopf">Anmelden</button></form>` +
     (DEMO ? `<div class="demo"><h3>Demo ausprobieren als</h3><div class="reihe">${DEMO_NUTZER.map(n => `<button type="button" class="zweit" data-demo="${n[1]}">${ROLLE[n[0]]}</button>`).join('')}</div></div>`
-      : '<p class="klein" style="margin-top:20px">Name und Start-PIN bekommst Du vom Administrator.</p>') + (installKnopf() && `<div class="reihe">${installKnopf()}</div>`);
+      : '<p class="klein" style="margin-top:20px">Name und Start-PIN bekommst Du vom Administrator.</p>') + (installKnopf() && `<div class="reihe">${installKnopf()}</div>`) + (FASSUNG && `<p class="klein fassung">${esc(FASSUNG)}</p>`);
   $('#anmeldeform').onsubmit = e => { e.preventDefault(); anmelden($('#a-name').value, $('#a-pin').value, e.submitter); };
   w.querySelectorAll('[data-demo]').forEach(k => k.onclick = () => anmelden(k.dataset.demo, DEMO_PIN, k));
 }
@@ -998,6 +999,7 @@ if (ALS_APP) {
 
 /* ---------- Start ---------- */
 function start() {
+  $('#fassung').textContent = FASSUNG;
   if (istExtern()) return zeigeExtern();
   if (token && stand) { zeichne(); abgleich(); }
   else if (token) api('sync', {}).catch(e => { if (token && !$('#pinpflicht')) abgemeldet(e.message); });
