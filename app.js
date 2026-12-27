@@ -1,6 +1,9 @@
 /* Oberfläche der Hausmeister-App */
 {
 const DEMO = !SERVER_URL, db = DEMO ? demoDb() : null;
+const VERSION = typeof APP_VERSION === 'string' ? APP_VERSION : '';
+// Als installierbare App läuft die Seite nur von einer echten Web-Adresse mit Manifest
+const ALS_APP = /^https?:$/.test(location.protocol) && !!document.querySelector('link[rel=manifest]');
 const $ = (s, w = document) => w.querySelector(s);
 const esc = v => String(v ?? '').replace(/[&<>"']/g, c => '&#' + c.charCodeAt(0) + ';');
 const lager = {
@@ -133,7 +136,7 @@ function abgemeldet(text) {
     <label>PIN<input id="a-pin" type="password" inputmode="numeric" autocomplete="current-password" required></label>
     <p class="fehler" role="alert">${esc(text)}</p><button class="knopf">Anmelden</button></form>` +
     (DEMO ? `<div class="demo"><h3>Demo ausprobieren als</h3><div class="reihe">${DEMO_NUTZER.map(n => `<button type="button" class="zweit" data-demo="${n[1]}">${ROLLE[n[0]]}</button>`).join('')}</div></div>`
-      : '<p class="klein" style="margin-top:20px">Name und Start-PIN bekommst Du vom Administrator.</p>');
+      : '<p class="klein" style="margin-top:20px">Name und Start-PIN bekommst Du vom Administrator.</p>') + (installKnopf() && `<div class="reihe">${installKnopf()}</div>`);
   $('#anmeldeform').onsubmit = e => { e.preventDefault(); anmelden($('#a-name').value, $('#a-pin').value, e.submitter); };
   w.querySelectorAll('[data-demo]').forEach(k => k.onclick = () => anmelden(k.dataset.demo, DEMO_PIN, k));
 }
@@ -241,7 +244,8 @@ addEventListener('hashchange', () => stand && (zeichneBlatt(), zeichneListe()));
 const zurueck = t => `<div class="oben${t ? '' : ' nurklein'}"><a href="#liste" class="knopf zweit">${t || 'Zur Liste'}</a></div>`;
 
 function zeichneBlatt() {
-  const b = $('#blatt'), ziel = decodeURIComponent(location.hash.slice(1)), neu = ziel !== sicht;
+  let ziel = ''; try { ziel = decodeURIComponent(location.hash.slice(1)); } catch {}
+  const b = $('#blatt'), neu = ziel !== sicht;
   sicht = ziel;
   const [art, ...rest] = ziel.split('-'), id = rest.join('-');
   document.body.classList.toggle('offen', ['neu', 'konto', 'aufgabe', 'bearbeiten'].includes(art));
@@ -345,15 +349,17 @@ function zeigeFormular(a, art) {
   $('#nurhandy').onclick = () => $('#f-kamera').click(); $('#f-waehlen').onclick = () => $('#f-datei').click();
   $('#f-kamera').onchange = $('#f-datei').onchange = async e => {
     const dateien = [...e.target.files]; e.target.value = '';
-    for (const d of dateien) {
+    f.arbeitet = (f.arbeitet || 0) + 1;
+    try { for (const d of dateien) {
       if (f.fotos.length >= MAX_FOTOS) { melde(`Höchstens ${MAX_FOTOS} Fotos je Aufgabe.`); break; }
       try { const jpeg = await verkleinere(d); if (f.fotos.length < MAX_FOTOS) f.fotos.push({ jpeg }); }
       catch { melde('Dieses Bild kann nicht gelesen werden.'); }
-    }
+    } } finally { f.arbeitet--; }
     if (formular === f) zeigeFotos();
   };
   $('#aufgabenform').onsubmit = async e => {
     e.preventDefault(); const k = e.submitter, fe = $('#aufgabenform .fehler'), v = $('#f-wdh').value;
+    if (f.arbeitet) { fe.textContent = 'Bitte einen Moment, ein Foto wird noch verarbeitet.'; return; }
     fe.textContent = ''; k.disabled = true; const t = k.textContent; k.textContent = 'Wird gespeichert';
     try {
       await api('aufgabeSpeichern', { neu: f.neu, basis: f.basis, aufgabe: {
@@ -393,7 +399,9 @@ function zeigeKonto() {
   b.innerHTML = zurueck() + `<h2>${esc(ich.name)}</h2><p class="klein">${ROLLE[ich.rolle]}</p><div class="reihe"><button type="button" class="zweit" id="k-ab">Abmelden</button></div>
     ${ich.rolle === 'admin' ? '<section class="block" style="margin-top:36px"><div class="oben"><h3>Benutzer</h3><button type="button" class="knopf" id="k-neu">Benutzer anlegen</button></div><div id="k-form"></div><ul class="nutzer" id="k-liste"></ul></section>' : ''}
     <section class="block" style="margin-top:36px"><h3 style="margin-bottom:12px">Hinweis per E-Mail</h3><form id="k-mail"><label>E-Mail-Adresse<small>Du bekommst eine Nachricht, sobald eine Rückfrage oder Antwort für Dich eingeht. Leer lassen für keine Hinweise.</small><input id="k-email" type="email" maxlength="120" autocomplete="email" value="${esc(ich.email)}"></label><button class="knopf" style="justify-self:start">E-Mail speichern</button></form></section>
-    <section class="block" style="margin-top:36px"><h3 style="margin-bottom:12px">PIN ändern</h3><form id="k-pin">${pinFelder('Bisherige PIN')}<button class="knopf" style="justify-self:start">PIN speichern</button></form></section>`;
+    <section class="block" style="margin-top:36px"><h3 style="margin-bottom:12px">PIN ändern</h3><form id="k-pin">${pinFelder('Bisherige PIN')}<button class="knopf" style="justify-self:start">PIN speichern</button></form></section>
+    ${VERSION ? `<section class="block" style="margin-top:36px"><h3 style="margin-bottom:6px">App</h3><p class="klein">Version ${esc(VERSION)}${DEMO ? ', Demo' : ''}</p><div class="reihe" style="margin-top:10px">${installKnopf()}${ALS_APP ? '<button type="button" class="zweit" id="k-update">Nach Updates suchen</button>' : ''}</div></section>` : ''}`;
+  if ($('#k-update')) $('#k-update').onclick = e => mitKnopf(e.target, () => pruefeUpdate('manuell'));
   $('#k-ab').onclick = e => mitKnopf(e.target, async () => { try { await api('abmelden'); } finally { geheZu('liste'); abgemeldet(''); } });
   $('#k-mail').onsubmit = e => { e.preventDefault(); mitKnopf(e.submitter, async () => { await api('mailAendern', { email: $('#k-email').value }); melde('E-Mail-Einstellung gespeichert.'); }); };
   pinForm($('#k-pin'), () => { $('#k-pin').reset(); melde('Deine PIN ist geändert.'); });
@@ -420,10 +428,83 @@ function nutzerForm(n) {
     e.preventDefault(); const k = e.submitter, f = $('.fehler', w); f.textContent = ''; k.disabled = true;
     try {
       await api('benutzerSpeichern', { benutzer: { id: n?.id, name: $('#n-name').value, rolle: $('#n-rolle').value, email: $('#n-mail').value, pin: $('#n-pin').value.trim(), aktiv: n ? $('#n-aktiv').checked : true } });
-      w.innerHTML = ''; nutzerListe(); melde('Benutzer gespeichert.');
+      zeigeKonto(); melde('Benutzer gespeichert.');
     } catch (x) { f.textContent = x.message; k.disabled = false; }
   };
   $('#n-name').focus();
+}
+
+/* ---------- Installation als App ---------- */
+let installFrage = null;
+const istInstalliert = () => matchMedia('(display-mode: standalone)').matches || navigator.standalone === true;
+function installKnopf() { return ALS_APP && !istInstalliert() ? '<button type="button" class="zweit" data-install>Als App installieren</button>' : ''; }
+addEventListener('beforeinstallprompt', e => { e.preventDefault(); installFrage = e; });
+addEventListener('appinstalled', () => {
+  installFrage = null;
+  document.querySelectorAll('[data-install]').forEach(k => k.hidden = true);
+  melde('Die App ist installiert.');
+});
+document.addEventListener('click', async e => {
+  if (!e.target.closest('[data-install]')) return;
+  if (!installFrage) return zeigeInstallHilfe();
+  const f = installFrage; installFrage = null; // Der Browser erlaubt jede Abfrage nur einmal
+  try { await f.prompt(); await f.userChoice; } catch {}
+});
+function zeigeInstallHilfe() {
+  const ua = navigator.userAgent, ios = /iPad|iPhone|iPod/.test(ua) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1), android = /Android/.test(ua);
+  const wege = [
+    ['iPhone und iPad', ios, ['Diese Seite in Safari öffnen.', 'Auf das Teilen-Symbol tippen (Quadrat mit Pfeil nach oben).', '„Zum Home-Bildschirm“ wählen und mit „Hinzufügen“ bestätigen.']],
+    ['Android', android, ['Diese Seite in Chrome öffnen.', 'Oben rechts das Menü mit den drei Punkten öffnen.', '„App installieren“ oder „Zum Startbildschirm hinzufügen“ wählen.']],
+    ['PC und Mac', !ios && !android, ['Diese Seite in Chrome oder Edge öffnen.', 'Rechts in der Adressleiste auf das Installationssymbol klicken oder im Browser-Menü „App installieren“ wählen.', 'Mit „Installieren“ bestätigen. In Safari am Mac: Menü „Ablage“, dann „Zum Dock hinzufügen“.']]
+  ].sort((a, b) => b[1] - a[1]);
+  const block = w => `<h3>${w[0]}</h3><ol>${w[2].map(s => `<li>${s}</li>`).join('')}</ol>`;
+  $('#info div').innerHTML = '<h2>Als App installieren</h2>' + block(wege[0]) + '<details><summary>Andere Geräte</summary>' + wege.slice(1).map(block).join('') + '</details>';
+  $('#info').showModal();
+}
+$('#info button').onclick = () => $('#info').close();
+
+/* ---------- Automatische Update-Prüfung ---------- */
+const APP_DATEIEN = ['./', 'index.html', 'style.css', 'version.js', 'config.js', 'kern.js', 'demo.js', 'app.js', 'sw.js', 'manifest.webmanifest'];
+let neueVersion = '', letztePruefung = 0;
+// Niemals mitten in einer Eingabe neu laden
+const tipptGerade = () => !!formular || !!document.querySelector('dialog[open], #k-form form') || Object.values(entwuerfe).some(w => w.text.trim()) ||
+  /^(INPUT|TEXTAREA|SELECT)$/.test(document.activeElement?.tagName || '') || [...document.querySelectorAll('#anmeldung input')].some(i => i.value);
+async function pruefeUpdate(art) {
+  if (!ALS_APP || !VERSION) return;
+  letztePruefung = Date.now();
+  let gefunden = '';
+  try {
+    const t = await fetch('version.js?t=' + letztePruefung, { cache: 'no-store' }).then(r => r.ok ? r.text() : '');
+    gefunden = (/APP_VERSION\s*=\s*'([^']+)'/.exec(t) || [])[1] || '';
+  } catch {}
+  if (!gefunden) { if (art === 'manuell') melde('Die Prüfung ist gerade nicht möglich.'); return; }
+  if (gefunden === VERSION) {
+    neueVersion = ''; $('#update').hidden = true;
+    if (art === 'manuell') melde(`Die App ist aktuell (${VERSION}).`);
+    return;
+  }
+  neueVersion = gefunden;
+  let versucht = ''; try { versucht = sessionStorage.getItem('hm-update'); } catch {}
+  // Beim Start sofort laden, sonst nur anbieten. Jede Version höchstens einmal automatisch, damit nie eine Schleife entsteht.
+  if (art === 'manuell' || (art === 'start' && versucht !== gefunden && !tipptGerade())) return aktualisiere();
+  $('#update span').textContent = `Eine neue Version ist verfügbar (${gefunden}).`;
+  $('#update').hidden = false;
+}
+async function aktualisiere() {
+  $('#update button').disabled = true;
+  try { sessionStorage.setItem('hm-update', neueVersion); } catch {}
+  try {
+    await Promise.all(APP_DATEIEN.map(d => fetch(d, { cache: 'reload' }))); // frische Dateien am Browser-Zwischenspeicher vorbei holen
+    if ('caches' in self) for (const n of await caches.keys()) if (n.startsWith('hausmeister-')) await caches.delete(n);
+    const reg = 'serviceWorker' in navigator && await navigator.serviceWorker.getRegistration();
+    if (reg) await reg.update();
+  } catch {}
+  location.reload();
+}
+if (ALS_APP) {
+  $('#update button').onclick = aktualisiere;
+  setInterval(() => pruefeUpdate(), 30 * 60000);
+  document.addEventListener('visibilitychange', () => { if (!document.hidden && Date.now() - letztePruefung > 10 * 60000) pruefeUpdate(); });
 }
 
 /* ---------- Start ---------- */
@@ -431,5 +512,6 @@ hinweis();
 if (token && stand) { zeichne(); abgleich(); }
 else if (token) api('sync', {}).catch(e => { if (token && !$('#pinpflicht')) abgemeldet(e.message); });
 else abgemeldet('');
-if (!DEMO && 'serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
+if (ALS_APP && 'serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
+pruefeUpdate('start');
 }
