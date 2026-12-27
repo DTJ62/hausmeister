@@ -645,6 +645,14 @@ function diktiere(knopf, ortHinweis) {
 }
 
 /* ---------- Konto und Benutzer ---------- */
+// Maße der Anzeige für Rückfragen. Legt der Browser die breite PC-Ansicht auf ein kleines Display, gleicht anzeige.js das aus.
+function anzeigeHinweis() {
+  if (!window.hmAnzeige) return '';
+  const m = hmAnzeige.anwenden(), masse = `<p class="klein" style="margin-top:14px">Anzeige: Fenster ${m.breite} × ${m.hoehe} Punkte, Display ${screen.width} × ${screen.height}, Dichte ${String(Math.round((devicePixelRatio || 1) * 100) / 100).replace('.', ',')}</p>`;
+  if (!m.aktiv && !m.abgeschaltet) return masse;
+  return masse + `<p class="klein" style="margin-top:6px">Dein Browser zeigt auf diesem Display die breite PC-Ansicht. ${m.aktiv ? 'Die App vergrößert deshalb alles um den Faktor ' + String(Math.round(m.faktor * 10) / 10).replace('.', ',') + '.' : 'Die Vergrößerung ist abgeschaltet.'}</p>
+    <div class="reihe" style="margin-top:10px"><button type="button" class="zweit" id="k-anzeige">${m.aktiv ? 'Vergrößerung abschalten' : 'Vergrößerung einschalten'}</button></div>`;
+}
 function zeigeKonto() {
   const b = $('#blatt'), ich = stand.ich, admin = ich.rolle === 'admin'; letztesBlatt = '';
   const faellig = stand.anlagen.filter(x => ['rot', 'gelb'].includes(ampel(x)[0])).length;
@@ -655,7 +663,8 @@ function zeigeKonto() {
     ${admin ? '<section class="abschnitt"><div class="oben2" style="margin-bottom:0"><h3>Benutzer</h3><button type="button" class="knopf" id="k-neu">Benutzer anlegen</button></div><div id="k-form" style="margin-top:12px"></div><ul class="nutzer" id="k-liste"></ul></section>' : ''}
     <section class="abschnitt"><h3>Benachrichtigungen</h3><form id="k-mail"><label>E-Mail-Adresse<small>Du bekommst eine Nachricht, sobald eine Rückfrage oder Antwort für Dich eingeht. Leer lassen für keine E-Mails.</small><input id="k-email" type="email" maxlength="120" autocomplete="email" value="${esc(ich.email)}"></label><button class="knopf" style="justify-self:start">E-Mail speichern</button></form><div id="k-push" style="margin-top:18px"></div></section>
     <section class="abschnitt"><h3>PIN ändern</h3><form id="k-pin">${pinFelder('Bisherige PIN')}<button class="knopf" style="justify-self:start">PIN speichern</button></form></section>
-    ${VERSION ? `<section class="abschnitt"><h3 style="margin-bottom:6px">App</h3><p class="klein">Version ${esc(VERSION)}${DEMO ? ', Demo' : ''}</p><div class="reihe" style="margin-top:10px">${installKnopf()}${ALS_APP ? '<button type="button" class="zweit" id="k-update">Nach Updates suchen</button>' : ''}</div></section>` : ''}`;
+    ${VERSION ? `<section class="abschnitt"><h3 style="margin-bottom:6px">App</h3><p class="klein">Version ${esc(VERSION)}${DEMO ? ', Demo' : ''}</p><div class="reihe" style="margin-top:10px">${installKnopf()}${ALS_APP ? '<button type="button" class="zweit" id="k-update">Nach Updates suchen</button>' : ''}</div>${anzeigeHinweis()}</section>` : ''}`;
+  if ($('#k-anzeige')) $('#k-anzeige').onclick = () => { if (hmAnzeige.anwenden().aktiv) lager.setze('ohneausgleich', true); else lager.weg('ohneausgleich'); hmAnzeige.anwenden(); zeigeKonto(); };
   if ($('#k-update')) $('#k-update').onclick = e => mitKnopf(e.target, () => pruefeUpdate('manuell'));
   $('#k-ab').onclick = e => mitKnopf(e.target, async () => { try { await api('abmelden'); } finally { geheZu('liste'); abgemeldet(''); } });
   $('#k-mail').onsubmit = e => { e.preventDefault(); mitKnopf(e.submitter, async () => { await api('mailAendern', { email: $('#k-email').value }); melde('E-Mail-Einstellung gespeichert.'); }); };
