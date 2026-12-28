@@ -105,6 +105,7 @@ dialog{border:0;border-radius:12px;padding:24px;max-width:min(420px,calc(100% - 
 /* Wichtigste Aktion: eigene Farbe (Grün heißt erledigt, Rot überfällig) und so breit wie die Spalte */
 #werkzeug #neuknopf{flex:1 0 100%;box-sizing:border-box;display:flex;align-items:center;justify-content:center;gap:10px;min-height:50px;background:#ffc233;color:#14202f}
 #werkzeug #neuknopf:hover{background:#f5b21a}
+#aufgabenform #f-los{background:#ffc233;color:#14202f;min-height:50px}#aufgabenform #f-los:hover{background:#f5b21a}
 #neuknopf::before{content:"+";font-size:24px;line-height:1;font-weight:700}
 .schmal #werkzeug #neuknopf{box-shadow:0 2px 10px #0004}
 @media print{html{zoom:1!important}.zettel{grid-template-columns:repeat(2,1fr);gap:4mm;margin:0}html,body{height:auto;display:block;background:#fff}#kopf,#links,#hinweis,#update,#meldung,.oben,.nichtdrucken,#frageform{display:none!important}#arbeit{display:block!important}#blatt{position:static!important;display:block!important;overflow:visible!important;padding:0!important}}
