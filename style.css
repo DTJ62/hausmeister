@@ -102,6 +102,11 @@ dialog{border:0;border-radius:12px;padding:24px;max-width:min(420px,calc(100% - 
 .zettel>div{display:flex;gap:12px;align-items:flex-start;border:1px dashed var(--rand);border-radius:8px;padding:12px;break-inside:avoid;background:#fff;color:#14202f}
 .zettel>div>div:last-child{display:grid;gap:2px}.zettel .klein{color:#526073;overflow-wrap:anywhere}.zettel dl{margin:6px 0;gap:2px 12px}.zettel dt{color:#526073}.zettel b{font-size:20px;letter-spacing:.06em}
 .zq{flex:none;width:84px}.zq svg{display:block;width:100%;height:auto}
+/* Wichtigste Aktion: eigene Farbe (Grün heißt erledigt, Rot überfällig) und so breit wie die Spalte */
+#werkzeug #neuknopf{flex:1 0 100%;box-sizing:border-box;display:flex;align-items:center;justify-content:center;gap:10px;min-height:50px;background:#ffc233;color:#14202f}
+#werkzeug #neuknopf:hover{background:#f5b21a}
+#neuknopf::before{content:"+";font-size:24px;line-height:1;font-weight:700}
+.schmal #werkzeug #neuknopf{box-shadow:0 2px 10px #0004}
 @media print{html{zoom:1!important}.zettel{grid-template-columns:repeat(2,1fr);gap:4mm;margin:0}html,body{height:auto;display:block;background:#fff}#kopf,#links,#hinweis,#update,#meldung,.oben,.nichtdrucken,#frageform{display:none!important}#arbeit{display:block!important}#blatt{position:static!important;display:block!important;overflow:visible!important;padding:0!important}}
 /* Schmale Ansicht mit einer Spalte. Die Klasse setzt anzeige.js, weil die Breite des Fensters allein nicht immer stimmt. */
 html:not(.schmal) .nurklein{display:none}
