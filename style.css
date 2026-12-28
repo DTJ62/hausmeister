@@ -82,7 +82,7 @@ dialog{border:0;border-radius:12px;padding:24px;max-width:min(420px,calc(100% - 
 .zahlen{display:grid;grid-template-columns:repeat(auto-fit,minmax(130px,1fr));gap:12px;margin:18px 0}.zahlen div{background:var(--flaeche);border-radius:8px;padding:12px 14px}.zahlen b{display:block;font-size:30px;line-height:1.15}
 .balken{display:grid;grid-template-columns:minmax(0,40%) minmax(0,1fr) 2.5em;gap:10px;align-items:center;padding:5px 0}.balken span{overflow-wrap:anywhere}.balken i{display:block;height:14px;background:var(--blau);border-radius:3px;min-width:3px}.balken b{text-align:right}
 .qrgitter{display:flex;flex-wrap:wrap;gap:4mm;margin-top:16px}
-.qrseite{display:contents}.qrkarte{border:1px solid #9aa7b8;border-radius:2mm;background:#fff;color:#14202f;display:flex;flex-direction:column;align-items:center;text-align:center;gap:1.5mm;padding:3mm;max-width:100%;overflow:hidden;break-inside:avoid}
+.nichtdrucken summary{cursor:pointer;min-height:44px;display:flex;align-items:center;color:var(--link)}.qrseite{display:contents}.qrkarte{border:1px solid #9aa7b8;border-radius:2mm;background:#fff;color:#14202f;display:flex;flex-direction:column;align-items:center;text-align:center;gap:1.5mm;padding:3mm;max-width:100%;overflow:hidden;break-inside:avoid}
 .qrbild{width:100%}.qrbild svg{display:block;width:100%;height:auto}.qrtext{display:grid;gap:.6mm}.qrtext strong{overflow-wrap:anywhere;line-height:1.15}.qrtext span{line-height:1.2}
 .f-a4-klein .qrkarte{width:33mm;padding:2mm}.f-a4-klein .qrtext{font-size:8pt}.f-a4-klein .qrtext span{font-size:5.5pt}
 .f-a4-mittel .qrkarte{width:58mm}.f-a4-mittel .qrtext{font-size:12pt}.f-a4-mittel .qrtext span{font-size:8pt}

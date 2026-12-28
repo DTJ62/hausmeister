@@ -817,11 +817,11 @@ ${auto && b !== h ? `@media print and (orientation:portrait){${seite(kopf ? 270 
 }
 const qrLage = format => { const l = (lager.hole('qrlage', {}) || {})[format]; return QR_LAGEN.some(x => x[0] === l) ? l : 'auto'; };
 /* Etikett als fertiges Bild mit 300 dpi. Für das Dymo-Programm, weil der Druck aus dem Browser das 11354 quer zum Etikett ausgibt. */
-async function qrEtikettBild(ort, f) {
-  const P = 300 / 25.4, [b, h] = f[2].split(' ').map(x => Math.round(parseFloat(x) * P)), c = document.createElement('canvas'), g = c.getContext('2d');
+async function qrEtikettBild(ort, f, feld) {
+  const P = 300 / 25.4, [b, h] = feld ? feld.blatt : f[2].split(' ').map(x => Math.round(parseFloat(x) * P)), c = document.createElement('canvas'), g = c.getContext('2d');
   c.width = b; c.height = h; g.fillStyle = '#fff'; g.fillRect(0, 0, b, h); g.fillStyle = '#000'; g.textBaseline = 'top';
   const q = qrcode(0, 'M'); q.addData(meldeAdresse(ort.id)); q.make();
-  const n = q.getModuleCount(), klein = b === h, rand = Math.round((klein ? 1.8 : 2) * P), seite = Math.round((b > 1000 ? 6.2 : 2.5) * P);
+  const n = q.getModuleCount(), klein = b === h, rand = Math.round((klein ? 2.5 : 2) * P), seite = Math.round((b > 1000 ? 6.2 : 2.5) * P);
   const m = Math.floor((klein ? h - 2 * rand - 2.4 * P : h - 2 * rand) / n), k = m * n, x0 = klein ? Math.round((b - k) / 2) : seite, y0 = klein ? rand : Math.round((h - k) / 2);
   for (let z = 0; z < n; z++) for (let s = 0; s < n; s++) if (q.isDark(z, s)) g.fillRect(x0 + s * m, y0 + z * m, m, m);
   const schrift = (px, fett) => { g.font = `${fett ? 700 : 400} ${px}px Arial, Helvetica, sans-serif`; };
@@ -845,11 +845,69 @@ async function qrEtikettBild(ort, f) {
       hoch = a.length * gross * 1.15 + kl * .4 + t.length * kl * 1.2; if (hoch <= h - 2 * rand || gross <= 20) { let y = (h - hoch) / 2; schrift(gross, 1); a.forEach(z => { g.fillText(z, x, y); y += gross * 1.15; }); y += kl * .4; schrift(kl); t.forEach(z => { g.fillText(z, x, y); y += kl * 1.2; }); break; }
     }
   }
+  if (feld) { // nur der bedruckbare Teil, Punkt für Punkt
+    const a = document.createElement('canvas'), [x, y, w, z] = feld.druck; a.width = w; a.height = z; a.getContext('2d').drawImage(c, -x, -y);
+    return a.toDataURL('image/png').split(',')[1];
+  }
   // Auflösung (300 dpi) in die PNG-Datei schreiben, damit das Bild gleich in Etikettengröße eingefügt wird
   const roh = new Uint8Array(await (await new Promise(r => c.toBlob(r, 'image/png'))).arrayBuffer()), phys = new Uint8Array(21), v = new DataView(phys.buffer);
   v.setUint32(0, 9); phys.set([112, 72, 89, 115], 4); v.setUint32(8, 11811); v.setUint32(12, 11811); phys[16] = 1;
   let crc = -1; for (let i = 4; i < 17; i++) { crc ^= phys[i]; for (let j = 0; j < 8; j++) crc = crc & 1 ? (crc >>> 1) ^ 0xEDB88320 : crc >>> 1; } v.setUint32(17, (crc ^ -1) >>> 0);
   return new Blob([roh.slice(0, 33), phys, roh.slice(33)], { type: 'image/png' });
+}
+/* Direktdruck über den Webdienst des Dymo-Programms (DYMO Connect oder DYMO Label) auf demselben PC.
+   Je Etikett: Papiername im Dymo-Programm, Kennung, Lage, Breite und Höhe im Drucker, bedruckbares Feld [x, y, b, h] in Leserichtung.
+   Maße in Twips (1/1440 Zoll), 4,8 Twips sind ein Druckpunkt. */
+const DYMO = {
+  'dymo-57x32': ['30334 2-1/4 in x 1-1/4 in', 'Small30334', 'Portrait', 3240, 1800, [57.6, 86.4, 3124.8, 1627.2]],
+  'dymo-89x36': ['30321 Large Address', 'LargeAddress', 'Landscape', 2025.6, 5020.8, [321.6, 86.4, 4612.8, 1881.6]],
+  'dymo-89x28': ['30252 Address', 'Address', 'Landscape', 1579.2, 5040, [331.2, 86.4, 4622.4, 1435.2]],
+  'dymo-101x54': ['30323 Shipping', 'Shipping', 'Landscape', 3062.4, 5716.8, [307.2, 86.4, 5323.2, 2918.4]],
+  'dymo-25x25': ['30332 1 in x 1 in', 'Small30332', 'Portrait', 1440, 1440, [81.6, 134.4, 1300.8, 1219.2]]
+};
+let dymoDienst = '';
+async function dymoRuf(basis, befehl, daten, ms) {
+  const a = await fetch(`${basis}/DYMO/DLS/Printing/${befehl}`, { method: daten ? 'POST' : 'GET', body: daten && new URLSearchParams(daten), cache: 'no-store', signal: AbortSignal.timeout(ms) });
+  const t = await a.text(); if (!a.ok) throw new Error('DYMO ' + a.status);
+  try { const j = JSON.parse(t); return typeof j === 'string' ? j : String(j); } catch { return t; }
+}
+async function dymoFinden() {
+  if (dymoDienst) try { if (/true/i.test(await dymoRuf(dymoDienst, 'StatusConnected', null, 4000))) return dymoDienst; } catch { /* neu suchen */ }
+  dymoDienst = '';
+  // Beim ersten Mal fragt der Browser um Erlaubnis, deshalb die lange Wartezeit
+  const pruefe = async b => { if (!/true/i.test(await dymoRuf(b, 'StatusConnected', null, 45000))) throw new Error('aus'); return b; };
+  try { return dymoDienst = await pruefe('https://127.0.0.1:41951'); } catch { /* weitere Anschlüsse */ }
+  try { return dymoDienst = await Promise.any(['https://127.0.0.1:', 'https://localhost:'].flatMap(w => Array.from({ length: 10 }, (_, i) => pruefe(w + (41951 + i))))); } catch { return ''; }
+}
+async function dymoXml(ort, f) {
+  const [papier, id, lage, b, h, d] = DYMO[f[0]], p = x => Math.round(x / 4.8), quer = lage === 'Landscape';
+  const bild = await qrEtikettBild(ort, f, { blatt: quer ? [p(h), p(b)] : [p(b), p(h)], druck: d.map(p) });
+  return `<?xml version="1.0" encoding="utf-8"?><DieCutLabel Version="8.0" Units="twips"><PaperOrientation>${lage}</PaperOrientation><Id>${id}</Id><PaperName>${papier}</PaperName><DrawCommands><RoundRectangle X="0" Y="0" Width="${b}" Height="${h}" Rx="270" Ry="270"/></DrawCommands><ObjectInfo><ImageObject><Name>BILD</Name><ForeColor Alpha="255" Red="0" Green="0" Blue="0"/><BackColor Alpha="0" Red="255" Green="255" Blue="255"/><LinkedObjectName></LinkedObjectName><Rotation>Rotation0</Rotation><IsMirrored>False</IsMirrored><IsVariable>False</IsVariable><Image>${bild}</Image><ScaleMode>Uniform</ScaleMode><BorderWidth>0</BorderWidth><BorderColor Alpha="255" Red="0" Green="0" Blue="0"/><HorizontalAlignment>Center</HorizontalAlignment><VerticalAlignment>Center</VerticalAlignment></ImageObject><Bounds X="${d[0]}" Y="${d[1]}" Width="${d[2]}" Height="${d[3]}"/></ObjectInfo></DieCutLabel>`;
+}
+async function dymoDrucken(orte, f, knopf) {
+  const lage = $('#dymo-lage'), sage = (t, fehler) => { if (lage.isConnected) { lage.textContent = t; lage.className = fehler ? 'fehler' : 'klein'; } };
+  knopf.disabled = true; sage('Suche das Dymo-Programm. Fragt der Browser nach Zugriff auf Geräte oder Apps auf diesem PC, bitte zulassen.');
+  let fertig = 0;
+  try {
+    const basis = await dymoFinden();
+    if (!basis) {
+      let nein = false;
+      for (const name of ['loopback-network', 'local-network-access']) try { if ((await navigator.permissions.query({ name })).state === 'denied') nein = true; } catch { /* kennt der Browser nicht */ }
+      return sage(nein ? 'Der Browser blockiert den Zugriff auf das Dymo-Programm. Links neben der Adresse auf das Symbol klicken, den Zugriff auf das lokale Netzwerk zulassen und noch einmal drucken.'
+        : 'Das Dymo-Programm antwortet nicht (Code D1). Der Direktdruck geht nur an dem PC, an dem der LabelWriter hängt, und braucht dort „DYMO Connect“ mit laufendem Webdienst.', true);
+    }
+    const x = new DOMParser().parseFromString(await dymoRuf(basis, 'GetPrinters', null, 15000), 'text/xml'), wert = (d, n) => d.querySelector(n)?.textContent.trim() || '';
+    const drucker = [...x.querySelectorAll('LabelWriterPrinter')], d = drucker.find(k => /true/i.test(wert(k, 'IsConnected')));
+    if (!d) return sage(drucker.length ? `Der Drucker „${wert(drucker[0], 'Name')}“ ist nicht verbunden (Code D2). Ist er eingeschaltet und angeschlossen?` : 'Das Dymo-Programm kennt keinen LabelWriter (Code D3).', true);
+    for (const o of orte) {
+      sage(`Drucke ${fertig + 1} von ${orte.length} auf „${wert(d, 'Name')}“.`);
+      const a = await dymoRuf(basis, 'PrintLabel', { printerName: wert(d, 'Name'), printParamsXml: '', labelXml: await dymoXml(o, f), labelSetXml: '' }, 30000);
+      if (/^\s*false/i.test(a)) throw new Error('abgelehnt');
+      fertig++;
+    }
+    sage(`${fertig === 1 ? 'Ein Etikett' : fertig + ' Etiketten'} an „${wert(d, 'Name')}“ gesendet.`);
+  } catch (e) { sage(`Das Dymo-Programm hat den Druck nicht angenommen (Code D4: ${e.message}).${fertig ? ` Gesendet: ${fertig} von ${orte.length}.` : ''}`, true); }
+  finally { knopf.disabled = false; }
 }
 async function qrBilderSpeichern(orte, f, knopf) {
   knopf.disabled = true;
@@ -867,13 +925,18 @@ function zeigeQr(id) {
   const f = qrDruck(lager.hole('qrformat', 'a4-mittel'));
   const l = id === 'alle' ? [...stand.orte].sort((x, y) => ETAGEN.indexOf(x.etage) - ETAGEN.indexOf(y.etage) || x.name.localeCompare(y.name, 'de')) : stand.orte.filter(x => x.id === id);
   $('#blatt').innerHTML = kopf(id === 'alle' ? 'QR-Codes' : 'QR-Code', 'orte') + (l.length ? `<div class="nichtdrucken"><label>Format<select id="qr-format">${QR_FORMATE.map(x => `<option value="${x[0]}">${x[1]}</option>`).join('')}</select></label>
-    <p class="klein" style="margin:8px 0 12px">${f[2] ? 'Im Druckdialog den Dymo-Drucker und als Papierformat genau dieses Etikett wählen, Ränder „Keine“, Skalierung 100 %. Jeder Code kommt auf ein eigenes Etikett. Zur Probe erst einen einzelnen Ort drucken.' : 'Die Vorschau zeigt die Codes in Druckgröße.'}${f[0] === 'dymo-25x25' || f[0] === 'a4-klein' ? ' Bei dieser Größe muss das Handy zum Scannen nah heran.' : ''}</p>
-    ${f[2] ? `<label style="margin-bottom:12px">Ausrichtung<select id="qr-lage">${QR_LAGEN.map(x => `<option value="${x[0]}">${x[1]}</option>`).join('')}</select></label>` : ''}
-    <div class="reihe" style="margin-top:0">${druckKnopf()}${f[2] ? `<button type="button" class="zweit" id="qr-bild">${l.length > 1 ? 'Etiketten als Bilder speichern' : 'Etikett als Bild speichern'}</button>` : ''}</div>
-    ${f[2] ? '<p class="klein" style="margin-top:8px">Druckt der Browser das Etikett verdreht, das Bild speichern und im Dymo-Programm auf das passende Etikett einfügen.</p>' : ''}
+    <p class="klein" style="margin:8px 0 12px">${f[2] ? 'Druckt ohne Druckdialog. Das geht an dem PC, an dem der LabelWriter hängt, mit dem Programm DYMO Connect. Jeder Code kommt auf ein eigenes Etikett.' : 'Die Vorschau zeigt die Codes in Druckgröße.'}${f[0] === 'dymo-25x25' || f[0] === 'a4-klein' ? ' Bei dieser Größe muss das Handy zum Scannen nah heran.' : ''}</p>
+    ${f[2] ? `<div class="reihe" style="margin-top:0"><button type="button" class="knopf" id="dymo-los">${l.length > 1 ? l.length + ' Etiketten drucken' : 'Etikett drucken'}</button></div><p id="dymo-lage" class="klein" role="status" style="margin-top:8px"></p>
+    <details><summary>Andere Wege</summary>
+      <p class="klein">Als Bild speichern und im Dymo-Programm auf das passende Etikett einfügen:</p>
+      <div class="reihe" style="margin:8px 0 14px"><button type="button" class="zweit" id="qr-bild">${l.length > 1 ? 'Etiketten als Bilder speichern' : 'Etikett als Bild speichern'}</button></div>
+      <p class="klein">Über den Druckdialog des Browsers. Das Etikett 11354 kommt dabei verdreht heraus. Dort das passende Papierformat wählen, Ränder „Keine“.</p>
+      <label style="margin:8px 0">Ausrichtung<select id="qr-lage">${QR_LAGEN.map(x => `<option value="${x[0]}">${x[1]}</option>`).join('')}</select></label>
+      <div class="reihe" style="margin-top:0">${druckKnopf()}</div></details>` : `<div class="reihe" style="margin-top:0">${druckKnopf()}</div>`}
     ${DEMO ? '<p class="klein" style="margin-top:8px">In der Demo führen die Codes noch ins Leere. In der eingerichteten App öffnen sie die Meldung für den Ort.</p>' : ''}</div>
     <div class="qrgitter f-${f[0]}${f[2] && f[0] !== 'dymo-25x25' ? ' quer' : ''}">${l.map(x => `<div class="qrseite"><div class="qrkarte"><div class="qrbild">${qrBild(meldeAdresse(x.id))}</div><div class="qrtext"><strong>${esc(x.name)}</strong><span>Etwas defekt? Code scannen und melden.</span></div></div></div>`).join('')}</div>` : '<p class="leer">Diesen Ort gibt es nicht mehr.</p>');
   if ($('#qr-format')) { $('#qr-format').value = f[0]; $('#qr-format').onchange = e => { lager.setze('qrformat', e.target.value); zeigeQr(id); }; }
+  if ($('#dymo-los')) $('#dymo-los').onclick = e => dymoDrucken(l, f, e.currentTarget);
   if ($('#qr-bild')) $('#qr-bild').onclick = e => qrBilderSpeichern(l, f, e.currentTarget);
   if ($('#qr-lage')) { $('#qr-lage').value = qrLage(f[0]); $('#qr-lage').onchange = e => { lager.setze('qrlage', { ...lager.hole('qrlage', {}), [f[0]]: e.target.value }); zeigeQr(id); }; }
 }
