@@ -1,7 +1,7 @@
 /* Hält die App-Dateien für Starts ohne Netz bereit und zeigt Push-Nachrichten an. Aufgaben kommen immer vom Server. */
 try { importScripts('version.js'); } catch (e) {}
 const NAME = 'hausmeister-' + String(self.APP_VERSION || 'app').replace(/\s+/g, '').toLowerCase();
-const DATEIEN = ['./', 'index.html', 'style.css', 'anzeige.js', 'version.js', 'config.js', 'kern.js', 'demo.js', 'qr.js', 'app.js', 'manifest.webmanifest', 'icon-192.png'];
+const DATEIEN = ['./', 'index.html', 'style.css', 'anzeige.js', 'version.js', 'config.js', 'kern.js', 'demo.js', 'qr.js', 'app1.js', 'app2.js', 'app3.js', 'manifest.webmanifest', 'icon-192.png'];
 self.addEventListener('install', e => {
   e.waitUntil(caches.open(NAME).then(c => c.addAll(DATEIEN.map(d => new Request(d, { cache: 'reload' })))));
   self.skipWaiting();
@@ -18,7 +18,7 @@ self.addEventListener('fetch', e => {
 });
 // Push kommt ohne Inhalt an: Die Einzelheiten stehen nach dem Antippen in der App
 self.addEventListener('push', e => e.waitUntil(self.registration.showNotification('Hausmeister-App', {
-  body: 'Es gibt etwas Neues: eine dringende Aufgabe, eine Rückfrage oder eine Antwort.', icon: 'icon-192.png', badge: 'icon-192.png', tag: 'hausmeister'
+  body: 'Es gibt etwas Neues für Dich. Zum Ansehen antippen.', icon: 'icon-192.png', badge: 'icon-192.png', tag: 'hausmeister'
 })));
 self.addEventListener('notificationclick', e => {
   e.notification.close();

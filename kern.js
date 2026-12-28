@@ -7,8 +7,13 @@ var MAX_FOTOS = 4, ARCHIV_TAGE = 45, LINK_TAGE = 14, LOESCH_PAKET = 40;
 var ETAGEN = ['Dach', '5. OG', '4. OG', '3. OG', '2. OG', '1. OG', 'EG', 'UG', 'Tiefgarage', 'Außenbereich'];
 var STANDARD = {
   bereiche: ['Klinik', 'Labor', 'MVZ', 'Außenanlagen', 'Fuhrpark'],
-  schnell: ['Leuchte defekt', 'WC verstopft', 'Heizung kalt', 'Tür schließt nicht', 'Wasserhahn tropft', 'Verschmutzung', 'Müll abholen']
+  schnell: ['Leuchte defekt', 'WC verstopft', 'Heizung kalt', 'Tür schließt nicht', 'Wasserhahn tropft', 'Verschmutzung', 'Müll abholen'],
+  tagesmail: true,      // Übersicht für Administratoren: was liegen bleibt
+  neuMeldung: 'alle',   // Hausmeister benachrichtigen: bei jeder neuen Meldung ('alle') oder nur bei dringenden ('dringend')
+  morgens: true,        // Morgenübersicht für den Hausmeister, montags bis freitags
+  qrText: 'Etwas defekt? Code scannen und melden.', qrZusatz: ''
 };
+var MAX_SCHNELL = 12;
 var JPEG = /^\/9j\/[A-Za-z0-9+\/]+=*$/;
 var OHNE_REV = { pushAn: 1, pushAus: 1 };
 
@@ -57,8 +62,22 @@ function jpegs_(liste, max) {
   l.forEach(function (f) { pruefe(f && JPEG.test(f.jpeg || '') && f.jpeg.length < 4e6, 'Ein Foto konnte nicht gelesen werden.'); });
   return l;
 }
+/* Einstellungen des Hauses. Was eine ältere Fassung noch nicht gespeichert hat, kommt aus STANDARD. */
 function einstellungen_(db) {
-  return db.alle('Einstellungen')[0] || { id: 'haus', bereiche: STANDARD.bereiche, schnell: STANDARD.schnell, tagesmail: true };
+  var e = db.alle('Einstellungen')[0] || {}, o = { id: 'haus' };
+  Object.keys(STANDARD).forEach(function (k) { o[k] = e[k] === undefined ? STANDARD[k] : e[k]; });
+  return o;
+}
+function ohneDoppelte_(l) {
+  var da = {};
+  return l.filter(function (x) { var k = x.toLowerCase(); if (da[k]) return false; da[k] = 1; return true; });
+}
+/* Zufällige Start-PIN, die auch die Regeln für eigene PINs erfüllt */
+function startPin_(db) {
+  for (;;) {
+    var pin = String(100000 + parseInt(db.zufall().replace(/[^0-9a-f]/g, '').slice(0, 8), 16) % 900000);
+    if (!/^(\d)\1+$/.test(pin) && '0123456789012'.indexOf(pin) < 0) return pin;
+  }
 }
 function alleFotos_(a) { return a.fotos.concat(a.erledigtFotos || [], a.externFotos || []); }
 function rolle_(db, rollen) {
@@ -88,8 +107,10 @@ function stand_(db, ich) {
     aufgaben: aufgaben,
     nachrichten: db.alle('Rueckfragen').filter(function (n) { return da[n.aufgabe]; }),
     orte: db.alle('Orte'),
-    anlagen: intern_(ich) ? db.alle('Anlagen') : [],
+    // Mitarbeiter sehen von einer Anlage nur, was sie für eine Störungsmeldung brauchen
+    anlagen: intern_(ich) ? db.alle('Anlagen') : db.alle('Anlagen').map(function (x) { return { id: x.id, name: x.name, ort: x.ort }; }),
     einstellungen: einstellungen_(db),
+    sicherung: ich.rolle === 'admin' && db.sicherung ? db.sicherung() : '',
     pushKey: db.pushKey()
   };
 }
@@ -189,7 +210,7 @@ var AKTIONEN = {
     if (!alt || alt.faellig !== faellig || JSON.stringify(alt.wiederholung) !== JSON.stringify(w)) a.serienstart = faellig;
     if (!alt) {
       a.anlageId = db.alle('Anlagen').some(function (x) { return x.id === e.anlageId; }) ? e.anlageId : '';
-      a.wartung = !!(a.anlageId && e.wartung);
+      a.wartung = !!(a.anlageId && e.wartung && intern_(ich)); // nur eine Wartung rückt den Termin der Anlage weiter
     }
     a.fotos = wunsch.map(function (f) { return f.id || db.fotoSpeichern(f.jpeg, titel); });
     a.titel = titel; a.beschreibung = text_(e.beschreibung, 2000);
@@ -199,9 +220,9 @@ var AKTIONEN = {
     a.dringend = !!e.dringend; a.faellig = faellig; a.wiederholung = w; a.geaendertAm = jetzt;
     db.setze('Aufgaben', a);
     fotoFrei_(db, vorher);
-    if (!alt && a.dringend) {
-      benachrichtige_(db, rolle_(db, ['hausmeister']), 'Dringend: ' + titel,
-        ich.name + ' meldet dringend:\n\n' + titel + (a.ort ? '\nOrt: ' + a.ort : '') + (a.beschreibung ? '\n\n' + a.beschreibung : ''), a.id, ich.id);
+    if (!alt && (a.dringend || einstellungen_(db).neuMeldung !== 'dringend')) {
+      benachrichtige_(db, rolle_(db, ['hausmeister']), (a.dringend ? 'Dringend: ' : 'Neue Meldung: ') + titel,
+        ich.name + (a.dringend ? ' meldet dringend:' : ' meldet:') + '\n\n' + titel + (a.ort ? '\nOrt: ' + a.ort : '') + (a.beschreibung ? '\n\n' + a.beschreibung : ''), a.id, ich.id);
     }
   },
 
@@ -216,7 +237,10 @@ var AKTIONEN = {
 
   erledigen: function (req, db, ich) {
     pruefe(intern_(ich), 'Als erledigt melden kann nur der Hausmeister oder ein Administrator.');
-    var a = finde_(db, 'Aufgaben', req.id), jetzt = db.jetzt(), heute = db.heute();
+    var a = finde_(db, 'Aufgaben', req.id), jetzt = db.jetzt(), heute = db.heute(), zeit = jetzt;
+    // Ohne Netz vorgemerkt: Es zählt der Zeitpunkt am Gerät, höchstens sieben Tage zurück und nie in der Zukunft
+    var am = req.am ? Date.parse(String(req.am)) : NaN;
+    if (am <= Date.parse(jetzt) && am >= Date.parse(jetzt) - 7 * 864e5) zeit = new Date(am).toISOString();
     if (a.status === 'erledigt') {
       pruefe(a.erledigtVon === ich.id, 'Die Aufgabe wurde bereits als erledigt gemeldet.');
       return;
@@ -241,7 +265,7 @@ var AKTIONEN = {
     a.erledigtNotiz = text_(req.notiz, 1000);
     a.erledigtFotos = bilder.map(function (b) { return db.fotoSpeichern(b.jpeg, a.titel + ' erledigt'); });
     a.ergebnis = erg; a.zustand = ''; a.zustandText = '';
-    a.status = 'erledigt'; a.erledigtVon = ich.id; a.erledigtAm = a.geaendertAm = jetzt;
+    a.status = 'erledigt'; a.erledigtVon = ich.id; a.erledigtAm = zeit; a.geaendertAm = jetzt;
     db.setze('Aufgaben', a);
     // Aus jedem Mangel eines Rundgangs wird eine eigene Aufgabe
     erg.forEach(function (x, i) {
@@ -258,9 +282,14 @@ var AKTIONEN = {
     if (a.wartung && a.anlageId) {
       var an = db.alle('Anlagen').filter(function (x) { return x.id === a.anlageId; })[0];
       if (an) {
-        an.letzte = heute; an.naechste = an.intervall ? terminNr(heute, 'monate', an.intervall, 1) : '';
+        an.letzte = db.tag(zeit); an.naechste = an.intervall ? terminNr(an.letzte, 'monate', an.intervall, 1) : '';
         db.setze('Anlagen', an);
       }
+    }
+    // Wer gemeldet hat, erfährt, dass es erledigt ist. Bei Serien wäre das jedes Mal dieselbe Nachricht.
+    if (!a.wiederholung) {
+      benachrichtige_(db, [a.erstelltVon], 'Erledigt: ' + a.titel,
+        ich.name + ' hat Deine Meldung erledigt:\n\n' + a.titel + (a.ort ? '\nOrt: ' + a.ort : '') + (a.erledigtNotiz ? '\n\n' + a.erledigtNotiz : ''), a.id, ich.id);
     }
   },
 
@@ -287,9 +316,16 @@ var AKTIONEN = {
     var a = finde_(db, 'Aufgaben', req.id);
     pruefe(a.status === 'offen', 'Die Aufgabe ist bereits erledigt.');
     pruefe(['', 'arbeit', 'wartet'].indexOf(req.zustand) >= 0, 'Unbekannter Status.');
-    a.zustand = req.zustand; a.zustandText = req.zustand === 'wartet' ? text_(req.text, 120) : '';
+    var worauf = req.zustand === 'wartet' ? text_(req.text, 120) : '';
+    var neuWartet = req.zustand === 'wartet' && (a.zustand !== 'wartet' || a.zustandText !== worauf);
+    a.zustand = req.zustand; a.zustandText = worauf;
     a.geaendertAm = db.jetzt();
     db.setze('Aufgaben', a);
+    if (neuWartet) {
+      benachrichtige_(db, [a.erstelltVon], 'Wartet: ' + a.titel,
+        ich.name + ' kann Deine Meldung noch nicht erledigen' + (worauf ? '. Es wird gewartet auf: ' + worauf : '.') +
+          '\n\nAufgabe: ' + a.titel + (a.ort ? '\nOrt: ' + a.ort : ''), a.id, ich.id);
+    }
   },
 
   rueckfrage: function (req, db, ich) {
@@ -361,7 +397,22 @@ var AKTIONEN = {
 
   einstellungenSpeichern: function (req, db, ich) {
     pruefe(ich.rolle === 'admin', 'Das darf nur ein Administrator.');
-    db.setze('Einstellungen', { id: 'haus', bereiche: liste_(req.bereiche, 20, 40), schnell: liste_(req.schnell, 12, 40), tagesmail: req.tagesmail !== false });
+    // Nur was mitgeschickt wird, ändert sich
+    var e = einstellungen_(db);
+    if (req.bereiche !== undefined) e.bereiche = ohneDoppelte_(liste_(req.bereiche, 20, 40));
+    if (req.schnell !== undefined) {
+      pruefe(liste_(req.schnell, 99, 40).length <= MAX_SCHNELL, 'Mehr als ' + MAX_SCHNELL + ' Schnellmeldungen passen nicht. Bitte zuerst eine entfernen.');
+      e.schnell = ohneDoppelte_(liste_(req.schnell, MAX_SCHNELL, 40));
+    }
+    if (req.tagesmail !== undefined) e.tagesmail = req.tagesmail !== false;
+    if (req.morgens !== undefined) e.morgens = req.morgens !== false;
+    if (req.neuMeldung !== undefined) {
+      pruefe(req.neuMeldung === 'alle' || req.neuMeldung === 'dringend', 'Unbekannte Einstellung.');
+      e.neuMeldung = req.neuMeldung;
+    }
+    if (req.qrText !== undefined) e.qrText = text_(req.qrText, 60) || STANDARD.qrText;
+    if (req.qrZusatz !== undefined) e.qrZusatz = text_(req.qrZusatz, 40);
+    db.setze('Einstellungen', e);
   },
 
   pushAn: function (req, db, ich) {
@@ -423,6 +474,24 @@ var AKTIONEN = {
     if (e.pin) { setzePin_(db, b, pinOk_(e.pin)); b.pinNeu = true; b.fehlversuche = 0; b.gesperrtBis = ''; }
     db.setze('Benutzer', b);
     if (e.pin || !b.aktiv) sitzungenLoeschen_(db, b.id);
+  },
+
+  /* Viele Benutzer auf einmal: je Name eine zufällige Start-PIN, die nur in dieser Antwort steht */
+  benutzerViele: function (req, db, ich) {
+    pruefe(ich.rolle === 'admin', 'Das darf nur ein Administrator.');
+    pruefe(ROLLEN.indexOf(req.rolle) >= 0, 'Unbekannte Rolle.');
+    pruefe(Array.isArray(req.namen) && req.namen.length <= 100, 'Höchstens 100 Namen auf einmal.');
+    var namen = ohneDoppelte_(liste_(req.namen, 100, 80)), da = {}, neu = [], gab = [];
+    pruefe(namen.length, 'Bitte mindestens einen Namen eingeben.');
+    db.alle('Benutzer').forEach(function (b) { da[b.name.toLowerCase()] = 1; });
+    namen.forEach(function (name) {
+      if (da[name.toLowerCase()]) { gab.push(name); return; }
+      var pin = startPin_(db), b = { id: db.zufall(), name: name, rolle: req.rolle, aktiv: true, email: '', pinNeu: true, fehlversuche: 0, gesperrtBis: '' };
+      setzePin_(db, b, pin);
+      db.setze('Benutzer', b);
+      neu.push({ name: name, pin: pin });
+    });
+    return { neu: neu, gab: gab };
   }
 };
 
@@ -455,11 +524,13 @@ function bericht_(db, monat) {
   };
 }
 
-/* Läuft einmal täglich: meldet den Administratoren, was liegen bleibt */
+/* Läuft einmal täglich: meldet den Administratoren, was liegen bleibt, und dem Hausmeister, was heute ansteht */
 function taeglich_(db) {
-  if (einstellungen_(db).tagesmail === false) return '';
-  var heute = db.heute(), grenze = terminNr(heute, 'tage', 1, -3), bald = terminNr(heute, 'tage', 1, 14);
+  var es = einstellungen_(db), heute = db.heute(), text = '';
   function d(s) { return s.split('-').reverse().join('.'); }
+  try { morgens_(db, es, heute, d); } catch (f) { if (typeof console !== 'undefined') console.error(f && f.stack || f); }
+  if (es.tagesmail === false) return '';
+  var grenze = terminNr(heute, 'tage', 1, -3), bald = terminNr(heute, 'tage', 1, 14);
   var spaet = db.alle('Aufgaben').filter(function (a) { return a.status === 'offen' && a.faellig && a.faellig <= grenze; })
     .sort(function (x, y) { return x.faellig < y.faellig ? -1 : 1; });
   var wartung = db.alle('Anlagen').filter(function (x) { return x.naechste && x.naechste <= bald; })
@@ -476,10 +547,27 @@ function taeglich_(db) {
       return '- ' + x.name + ', ' + d(x.naechste) + (x.firma ? ', ' + x.firma : '');
     }).join('\n'));
   }
-  var text = teile.join('\n\n');
+  text = teile.join('\n\n');
   db.alle('Benutzer').forEach(function (b) {
     if (b.aktiv && b.rolle === 'admin' && b.email) db.mail(b.email, 'Hausmeister-App: Tagesübersicht', text, '');
   });
+  return text;
+}
+/* Morgenübersicht für den Hausmeister: was heute fällig, überfällig oder dringend ist. Nicht am Wochenende. */
+function morgens_(db, es, heute, d) {
+  var wochentag = new Date(heute + 'T12:00:00Z').getUTCDay();
+  if (es.morgens === false || wochentag === 0 || wochentag === 6) return '';
+  var offen = db.alle('Aufgaben').filter(function (a) { return a.status === 'offen'; });
+  var dran = offen.filter(function (a) { return (a.faellig && a.faellig <= heute) || a.dringend; }).sort(function (x, y) {
+    return (y.dringend ? 1 : 0) - (x.dringend ? 1 : 0) || ((x.faellig || '9') < (y.faellig || '9') ? -1 : 1);
+  });
+  if (!dran.length) return '';
+  var text = 'Guten Morgen,\n\nheute ' + (dran.length === 1 ? 'steht 1 Aufgabe' : 'stehen ' + dran.length + ' Aufgaben') + ' an:\n' + dran.slice(0, 30).map(function (a) {
+    return '- ' + (a.dringend ? 'Dringend: ' : '') + a.titel + (a.ort ? ' (' + a.ort + ')' : '') + (a.faellig && a.faellig < heute ? ', überfällig seit ' + d(a.faellig) : '');
+  }).join('\n') + (dran.length > 30 ? '\n- und ' + (dran.length - 30) + ' weitere' : '') + '\n\nInsgesamt offen: ' + offen.length;
+  var ziel = db.alle('Benutzer').filter(function (b) { return b.aktiv && b.rolle === 'hausmeister'; });
+  ziel.forEach(function (b) { if (b.email) db.mail(b.email, 'Hausmeister-App: Heute ' + (dran.length === 1 ? '1 Aufgabe' : dran.length + ' Aufgaben'), text, ''); });
+  if (ziel.length) db.push(ziel.map(function (b) { return b.id; }));
   return text;
 }
 
@@ -544,6 +632,16 @@ function verarbeite(req, db) {
     if (a === 'bericht') {
       pruefe(ich.rolle === 'admin', 'Das darf nur ein Administrator.');
       return { ok: true, bericht: bericht_(db, text_(req.monat, 7)) };
+    }
+    if (a === 'export') {
+      pruefe(ich.rolle === 'admin', 'Das darf nur ein Administrator.');
+      var von = text_(req.von, 10), bis = text_(req.bis, 10), zahl = {};
+      pruefe(istDatum(von) && istDatum(bis) && von <= bis, 'Bitte einen gültigen Zeitraum wählen.');
+      db.alle('Rueckfragen').forEach(function (n) { zahl[n.aufgabe] = (zahl[n.aufgabe] || 0) + 1; });
+      function drin(iso) { var t = iso ? db.tag(iso) : ''; return t >= von && t <= bis; }
+      // Alles, was im Zeitraum gemeldet oder erledigt wurde
+      return { ok: true, aufgaben: db.alle('Aufgaben').filter(function (x) { return drin(x.erstelltAm) || (x.status === 'erledigt' && drin(x.erledigtAm)); })
+        .sort(function (x, y) { return x.erstelltAm < y.erstelltAm ? -1 : 1; }).map(function (x) { x.fragen = zahl[x.id] || 0; return x; }) };
     }
     pruefe(Object.prototype.hasOwnProperty.call(AKTIONEN, a), 'Unbekannte Aktion.');
     return db.sperre(function () {

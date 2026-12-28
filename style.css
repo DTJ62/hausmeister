@@ -82,18 +82,27 @@ dialog{border:0;border-radius:12px;padding:24px;max-width:min(420px,calc(100% - 
 .zahlen{display:grid;grid-template-columns:repeat(auto-fit,minmax(130px,1fr));gap:12px;margin:18px 0}.zahlen div{background:var(--flaeche);border-radius:8px;padding:12px 14px}.zahlen b{display:block;font-size:30px;line-height:1.15}
 .balken{display:grid;grid-template-columns:minmax(0,40%) minmax(0,1fr) 2.5em;gap:10px;align-items:center;padding:5px 0}.balken span{overflow-wrap:anywhere}.balken i{display:block;height:14px;background:var(--blau);border-radius:3px;min-width:3px}.balken b{text-align:right}
 .qrgitter{display:flex;flex-wrap:wrap;gap:4mm;margin-top:16px}
-.nichtdrucken summary{cursor:pointer;min-height:44px;display:flex;align-items:center;color:var(--link)}.qrseite{display:contents}.qrkarte{border:1px solid #9aa7b8;border-radius:2mm;background:#fff;color:#14202f;display:flex;flex-direction:column;align-items:center;text-align:center;gap:1.5mm;padding:3mm;max-width:100%;overflow:hidden;break-inside:avoid}
-.qrbild{width:100%}.qrbild svg{display:block;width:100%;height:auto}.qrtext{display:grid;gap:.6mm}.qrtext strong{overflow-wrap:anywhere;line-height:1.15}.qrtext span{line-height:1.2}
-.f-a4-klein .qrkarte{width:33mm;padding:2mm}.f-a4-klein .qrtext{font-size:8pt}.f-a4-klein .qrtext span{font-size:5.5pt}
-.f-a4-mittel .qrkarte{width:58mm}.f-a4-mittel .qrtext{font-size:12pt}.f-a4-mittel .qrtext span{font-size:8pt}
-.f-a4-gross .qrkarte{width:170mm;padding:10mm;gap:6mm}.f-a4-gross .qrtext{font-size:32pt}.f-a4-gross .qrtext span{font-size:16pt}
-.quer .qrkarte{flex-direction:row;text-align:left;border-radius:0;padding:2mm;gap:2.5mm}.f-dymo-89x36 .qrkarte,.f-dymo-89x28 .qrkarte,.f-dymo-101x54 .qrkarte{padding:2mm 6.2mm}.quer .qrbild{flex:none;width:auto;height:100%;aspect-ratio:1}.quer .qrbild svg{width:100%;height:100%}
-.f-dymo-57x32 .qrkarte{width:57mm;height:32mm}.f-dymo-57x32 .qrtext{font-size:9pt}.f-dymo-57x32 .qrtext span{font-size:6pt}
-.f-dymo-89x36 .qrkarte{width:89mm;height:36mm}.f-dymo-89x36 .qrtext{font-size:13pt}.f-dymo-89x36 .qrtext span{font-size:8pt}
-.f-dymo-89x28 .qrkarte{width:89mm;height:28mm}.f-dymo-89x28 .qrtext{font-size:12pt}.f-dymo-89x28 .qrtext span{font-size:7.5pt}
-.f-dymo-101x54 .qrkarte{width:101mm;height:54mm;gap:4mm}.f-dymo-101x54 .qrtext{font-size:17pt}.f-dymo-101x54 .qrtext span{font-size:10pt}
-.f-dymo-25x25 .qrkarte{width:25mm;height:25mm;padding:2.5mm 1.5mm 1.5mm;gap:.3mm;border-radius:0}.f-dymo-25x25 .qrbild{width:18mm}.f-dymo-25x25 .qrtext{font-size:4.5pt;white-space:nowrap}.f-dymo-25x25 .qrtext span{display:none}
-@media print{html{zoom:1!important}html,body{height:auto;display:block;background:#fff}#kopf,#links,#hinweis,#update,#meldung,.oben,.nichtdrucken,#frageform{display:none!important}#arbeit{display:block!important}#blatt{position:static!important;display:block!important;overflow:visible!important;padding:0!important}}
+.qrkarte{border:1px solid #9aa7b8;border-radius:2mm;background:#fff;color:#14202f;display:flex;flex-direction:column;align-items:center;text-align:center;gap:1.5mm;padding:3mm;max-width:100%;overflow:hidden;break-inside:avoid}
+.qrbild{width:100%}.qrbild svg{display:block;width:100%;height:auto}.qrtext{display:grid;gap:.6mm}.qrtext strong{overflow-wrap:anywhere;line-height:1.15}.qrtext span,.qrtext small{line-height:1.2}.qrtext small{margin-top:.6mm}
+.f-a4-klein .qrkarte{width:33mm;padding:2mm}.f-a4-klein .qrtext{font-size:8pt}.f-a4-klein .qrtext span,.f-a4-klein .qrtext small{font-size:5.5pt}
+.f-a4-mittel .qrkarte{width:58mm}.f-a4-mittel .qrtext{font-size:12pt}.f-a4-mittel .qrtext span,.f-a4-mittel .qrtext small{font-size:8pt}
+.f-a4-gross .qrkarte{width:170mm;padding:10mm;gap:6mm}.f-a4-gross .qrtext{font-size:32pt}.f-a4-gross .qrtext span,.f-a4-gross .qrtext small{font-size:16pt}
+.quer .qrkarte{flex-direction:row;text-align:left;border-radius:0;padding:2mm;gap:2.5mm}.quer .qrbild{flex:none;width:auto;height:100%;aspect-ratio:1}.quer .qrbild svg{width:100%;height:100%}
+.f-dymo-57x32 .qrkarte{width:57mm;height:32mm}.f-dymo-57x32 .qrtext{font-size:9pt}.f-dymo-57x32 .qrtext span,.f-dymo-57x32 .qrtext small{font-size:6pt}
+/* Schnellmeldungen im Bearbeiten-Modus: links der Text zum Ändern, rechts das Kreuz zum Löschen */
+.chip.teil{display:inline-flex;align-items:stretch;background:var(--flaeche);border-radius:8px;-webkit-user-select:none;user-select:none;-webkit-touch-callout:none}
+.chips .teil button{background:none;padding:6px 2px 6px 12px;-webkit-user-select:none;user-select:none}.chips .teil .x{width:40px;padding:0}
+.teil .x span{display:grid;place-items:center;width:24px;height:24px;border-radius:50%;background:var(--warn);color:var(--warntext);font-size:18px;line-height:1}
+.teil.an{box-shadow:inset 0 0 0 2px var(--blau)}.teil.gehoben{position:relative;z-index:5;background:var(--bg);box-shadow:0 0 0 2px var(--blau),0 6px 18px #0005;cursor:grabbing}
+.chips .leerchip{background:none;border:1px dashed var(--rand);color:var(--matt)}
+.linkknopf{background:none;min-height:44px;padding:0;color:var(--link);text-decoration:underline;font-weight:400;font-size:14px}
+.schnellfuss{display:flex;flex-direction:column;align-items:flex-start}.schnellfuss span{margin-top:-6px}
+/* Zettel mit den Zugangsdaten neuer Benutzer, zum Ausschneiden */
+.zettel{display:grid;grid-template-columns:repeat(auto-fill,minmax(250px,1fr));gap:12px;margin-top:20px}
+.zettel>div{display:flex;gap:12px;align-items:flex-start;border:1px dashed var(--rand);border-radius:8px;padding:12px;break-inside:avoid;background:#fff;color:#14202f}
+.zettel>div>div:last-child{display:grid;gap:2px}.zettel .klein{color:#526073;overflow-wrap:anywhere}.zettel dl{margin:6px 0;gap:2px 12px}.zettel dt{color:#526073}.zettel b{font-size:20px;letter-spacing:.06em}
+.zq{flex:none;width:84px}.zq svg{display:block;width:100%;height:auto}
+@media print{html{zoom:1!important}.zettel{grid-template-columns:repeat(2,1fr);gap:4mm;margin:0}html,body{height:auto;display:block;background:#fff}#kopf,#links,#hinweis,#update,#meldung,.oben,.nichtdrucken,#frageform{display:none!important}#arbeit{display:block!important}#blatt{position:static!important;display:block!important;overflow:visible!important;padding:0!important}}
 /* Schmale Ansicht mit einer Spalte. Die Klasse setzt anzeige.js, weil die Breite des Fensters allein nicht immer stimmt. */
 html:not(.schmal) .nurklein{display:none}
 .schmal h1{font-size:25px}.schmal .titel{width:min-content}.schmal .innen>div{flex:none;max-width:60%}.schmal .innen>a{min-width:0}.schmal .leise{max-width:50%;display:block;line-height:26px}
