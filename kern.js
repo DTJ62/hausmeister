@@ -689,6 +689,14 @@ function verarbeite(req, db) {
       pruefe(db.alle('Aufgaben').some(function (x) { return sieht_(x, ich) && alleFotos_(x).indexOf(req.id) >= 0; }), 'Dieses Foto gibt es nicht.');
       return { ok: true, jpeg: db.fotoLesen(req.id) };
     }
+    if (a === 'vorschau') { // kleine Bilder für die Liste, mehrere auf einmal
+      var frei = {}, klein = {};
+      db.alle('Aufgaben').forEach(function (x) { if (sieht_(x, ich)) alleFotos_(x).forEach(function (f) { frei[f] = 1; }); });
+      (Array.isArray(req.ids) ? req.ids : []).slice(0, 12).forEach(function (f) {
+        if (Object.prototype.hasOwnProperty.call(frei, f)) klein[f] = db.fotoVorschau ? db.fotoVorschau(f) : '';
+      });
+      return { ok: true, bilder: klein };
+    }
     if (a === 'archiv') {
       var grenze = text_(req.vor, 30) || new Date(Date.parse(db.jetzt()) - ARCHIV_TAGE * 864e5).toISOString(), da = {};
       var alt = db.alle('Aufgaben').filter(function (x) { return x.status === 'erledigt' && x.erledigtAm < grenze && sieht_(x, ich); })

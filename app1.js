@@ -248,6 +248,44 @@ function ladeFoto(id, link) {
   }
   return fotoPuffer.get(id);
 }
+/* Kleine Vorschaubilder für die Liste. Sie werden gebündelt geladen und bleiben auf dem Gerät, auch für die Zeit ohne Netz. */
+let vorschau = {}, vorschauLaedt = false, vorschauBereit = null;
+const vorschauPause = {}; // nach einem Fehler nicht bei jedem Neuzeichnen erneut versuchen
+const vorschauFoto = a => (a.status === 'erledigt' && a.erledigtFotos?.[0]) || a.fotos[0] || '';
+async function mini(src) {
+  const i = new Image(); i.src = src; await i.decode();
+  const s = Math.min(1, 240 / Math.max(i.naturalWidth, i.naturalHeight)), c = document.createElement('canvas');
+  c.width = Math.max(1, Math.round(i.naturalWidth * s)); c.height = Math.max(1, Math.round(i.naturalHeight * s));
+  const x = c.getContext('2d'); x.fillStyle = '#fff'; x.fillRect(0, 0, c.width, c.height); x.drawImage(i, 0, 0, c.width, c.height);
+  return c.toDataURL('image/jpeg', .7);
+}
+function setzeVorschau() {
+  document.querySelectorAll('#liste [data-vorschau]').forEach(k => { const s = vorschau[k.dataset.vorschau]; if (s && !k.firstChild) { const i = new Image(); i.alt = ''; i.src = s; k.append(i); } });
+}
+async function ladeVorschauen() {
+  if (vorschauLaedt) return;
+  vorschauLaedt = true;
+  const ich = stand?.ich.id;
+  try {
+    await (vorschauBereit ||= speicher.hole('vorschau').then(v => { if (v && v.ich === ich) vorschau = { ...v.bilder, ...vorschau }; }));
+    setzeVorschau();
+    for (;;) {
+      const ids = [...new Set([...document.querySelectorAll('#liste [data-vorschau]')].map(k => k.dataset.vorschau))].filter(f => !vorschau[f] && !(vorschauPause[f] > Date.now())).slice(0, 12);
+      if (!ids.length || navigator.onLine === false) break;
+      ids.forEach(f => vorschauPause[f] = Date.now() + 60000);
+      let r = {};
+      try { r = (await api('vorschau', { ids })).bilder || {}; } catch (e) { if (e.netz) break; }
+      for (const f of ids) {
+        try { const b = await mini(r[f] || await ladeFoto(f)); if (stand?.ich.id !== ich) return; vorschau[f] = b; } catch { /* später erneut */ }
+      }
+      setzeVorschau();
+      // Nur behalten, was noch zu einer Aufgabe gehört
+      const da = new Set(alleAufgaben().map(vorschauFoto));
+      Object.keys(vorschau).forEach(f => { if (!da.has(f)) delete vorschau[f]; });
+      await speicher.setze('vorschau', { ich, bilder: vorschau });
+    }
+  } finally { vorschauLaedt = false; }
+}
 const bilder = (ids, was) => (ids || []).length ? `<div class="fotos block">${ids.map(f => `<button type="button" class="bild" data-foto="${esc(f)}" aria-label="${was} vergrößern">Lädt</button>`).join('')}</div>` : '';
 function fuelleBilder(w, link) {
   w.querySelectorAll('[data-foto]').forEach(k => ladeFoto(k.dataset.foto, link).then(src => {
@@ -289,6 +327,7 @@ function zeigeMini(w, liste) {
 /* ---------- Anmeldung ---------- */
 function abgemeldet(text) {
   token = ''; stand = null; formular = null; entwuerfe = {}; archiv = []; archivFragen = []; archivWeiter = true; sicht = letztesBlatt = ''; fotoPuffer.clear();
+  vorschau = {}; vorschauBereit = null; Object.keys(vorschauPause).forEach(k => delete vorschauPause[k]); speicher.setze('vorschau', null);
   lager.weg('token'); lager.weg('stand');
   if (istExtern()) return;
   document.body.classList.remove('offen'); $('#blatt').innerHTML = '';
@@ -400,11 +439,13 @@ function zeichneListe() {
     (warten.length ? `<h2 class="gruppe"><span>Wartet auf Übertragung</span><span>${warten.length}</span></h2><ul>${warten.map(x => `<li class="zeile"><span class="wartet"><strong>${x.art === 'erledigt' ? 'Erledigt: ' : x.art === 'zustand' ? 'Status: ' : ''}${esc(x.titel)}</strong><span class="klein">Wird gesendet, sobald wieder Netz da ist.</span></span><button type="button" class="zweit fragen" data-verwerfen="${esc(x.id)}">Verwerfen</button></li>`).join('')}</ul>` : '') +
     (gruppen.map(([t, x, k]) => `<h2 class="gruppe ${k || ''}"><span>${t}</span><span>${x.length}</span></h2><ul>${x.map(zeile).join('')}</ul>`).join('') || (warten.length ? '' : `<p class="leer">${leer}</p>`)) +
     (filter === 'alle' && !nurUngelesen && !q && archivWeiter ? '<button type="button" class="zweit" data-archiv style="margin-top:16px">Ältere Aufgaben aus dem Archiv laden</button>' : '');
+  ladeVorschauen();
 }
 function zeile(a) {
   const neu = neueFragen(a), zu = a.status === 'erledigt', n = fragenZu(a.id).length, rund = (a.punkte || []).length, zs = zu ? '' : zustandText(a);
   const infos = [a.ort, strecke(a), zu ? '' : termin(a), rhythmus(a.wiederholung), rund ? `Rundgang mit ${rund} Punkten` : '',
     a.fotos.length ? (a.fotos.length === 1 ? '1 Foto' : a.fotos.length + ' Fotos') : '', n ? (n === 1 ? '1 Rückfrage' : n + ' Rückfragen') : ''].filter(Boolean);
+  const bild = vorschauFoto(a), fragen = !zu && darfFragen(a) ? `<button type="button" class="zweit fragen" data-fragen="${esc(a.id)}" aria-label="Rückfrage zu ${esc(a.titel)}">Rückfrage</button>` : '';
   const marken = (a.dringend && !zu ? '<span class="marke">Dringend</span> ' : '') + (a.art === 'fahrt' ? '<span class="marke ruhig">Fahrdienst</span> ' : '') + (zs ? `<span class="marke ruhig">${esc(zs)}</span> ` : '') + (a.vorgemerkt ? '<span class="marke ruhig">Wird noch gesendet</span> ' : '') +
     (neu ? `<span class="marke">${a.erstelltVon === stand.ich.id ? 'Neue Rückfrage' : 'Neue Nachricht'}</span>` : '');
   const haken = zu ? `<span class="haken zu"><i>${HAKEN}</i></span>` : !intern() ? ''
@@ -413,13 +454,15 @@ function zeile(a) {
   return `<li class="zeile ${sicht === 'aufgabe-' + a.id ? 'aktiv' : ''}">${haken}<a href="#aufgabe-${esc(a.id)}"><strong>${esc(a.titel)}</strong><span class="klein">${esc(infos.join(' · '))}</span>` +
     (zu ? `<span class="fertig">Erledigt ${esc(stempel(a.erledigtAm))}, ${esc(wer(a.erledigtVon))}</span>` : `<span class="klein">Von ${esc(wer(a.erstelltVon))}</span>`) +
     (marken ? `<span>${marken}</span>` : '') + '</a>' +
-    (!zu && darfFragen(a) ? `<button type="button" class="zweit fragen" data-fragen="${esc(a.id)}" aria-label="Rückfrage zu ${esc(a.titel)}">Rückfrage</button>` : '') + '</li>';
+    (bild || fragen ? `<div class="rechts">${bild ? `<button type="button" class="vorschau" data-vorschau="${esc(bild)}" aria-label="Foto zu ${esc(a.titel)} vergrößern">${vorschau[bild] ? `<img alt="" src="${vorschau[bild]}">` : ''}</button>` : ''}${fragen}</div>` : '') + '</li>';
 }
 $('#links').addEventListener('click', e => {
   const z = s => e.target.closest(s), f = z('[data-filter]'), k = z('[data-erledigen]'), fr = z('[data-fragen]'), u = z('#ungelesen'), v = z('[data-verwerfen]'), ar = z('[data-archiv]');
   if (f) { filter = f.dataset.filter; nurUngelesen = false; lager.setze('filter', filter); zeichneListe(); }
   if (k) erledige(k.dataset.erledigen, k);
   if (fr) zurFrage(fr.dataset.fragen);
+  const vb = z('[data-vorschau]');
+  if (vb) mitKnopf(vb, async () => { const src = await ladeFoto(vb.dataset.vorschau); $('#grossbild img').src = src; if (!$('#grossbild').open) $('#grossbild').showModal(); });
   if (u) { if (u.dataset.id) zurFrage(u.dataset.id); else { nurUngelesen = !nurUngelesen; zeichneListe(); } }
   if (v) frage('Diese noch nicht gesendete Meldung verwerfen?', 'Verwerfen').then(ja => ja && verwirf(schlange.find(x => x.id === v.dataset.verwerfen)));
   if (ar) mitKnopf(ar, async () => {
