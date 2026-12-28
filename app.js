@@ -867,7 +867,9 @@ const DYMO = {
 };
 let dymoDienst = '';
 async function dymoRuf(basis, befehl, daten, ms) {
-  const a = await fetch(`${basis}/DYMO/DLS/Printing/${befehl}`, { method: daten ? 'POST' : 'GET', body: daten && new URLSearchParams(daten), cache: 'no-store', signal: AbortSignal.timeout(ms) });
+  const a = await fetch(`${basis}/DYMO/DLS/Printing/${befehl}`, { method: daten ? 'POST' : 'GET', cache: 'no-store', signal: AbortSignal.timeout(ms),
+    // Leerzeichen als %20: Ein „+“ versteht das Dymo-Programm nicht und sucht dann den Drucker „DYMO+LabelWriter+450“
+    ...(daten && { headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, body: Object.entries(daten).map(([k, v]) => encodeURIComponent(k) + '=' + encodeURIComponent(v)).join('&') }) });
   const t = await a.text();
   if (!a.ok) {
     let grund = t; try { const j = JSON.parse(t); grund = typeof j === 'string' ? j : j.ExceptionMessage || j.Message || t; } catch { /* reiner Text */ }
