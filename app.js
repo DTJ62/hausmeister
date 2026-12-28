@@ -2,7 +2,6 @@
 {
 const DEMO = !SERVER_URL, db = DEMO ? demoDb() : null;
 const VERSION = typeof APP_VERSION === 'string' ? APP_VERSION : '';
-const FASSUNG = VERSION ? 'Hausmeister-App, Version ' + VERSION : '';
 // Als installierbare App läuft die Seite nur von einer echten Web-Adresse mit Manifest
 const ALS_APP = /^https?:$/.test(location.protocol) && !!document.querySelector('link[rel=manifest]');
 const $ = (s, w = document) => w.querySelector(s);
@@ -253,7 +252,7 @@ function abgemeldet(text) {
     <label>PIN<input id="a-pin" type="password" inputmode="numeric" autocomplete="current-password" required></label>
     <p class="fehler" role="alert">${esc(text)}</p><button class="knopf">Anmelden</button></form>` +
     (DEMO ? `<div class="demo"><h3>Demo ausprobieren als</h3><div class="reihe">${DEMO_NUTZER.map(n => `<button type="button" class="zweit" data-demo="${n[1]}">${ROLLE[n[0]]}</button>`).join('')}</div></div>`
-      : '<p class="klein" style="margin-top:20px">Name und Start-PIN bekommst Du vom Administrator.</p>') + (installKnopf() && `<div class="reihe">${installKnopf()}</div>`) + (FASSUNG && `<p class="klein fassung">${esc(FASSUNG)}</p>`);
+      : '<p class="klein" style="margin-top:20px">Name und Start-PIN bekommst Du vom Administrator.</p>') + (installKnopf() && `<div class="reihe">${installKnopf()}</div>`);
   $('#anmeldeform').onsubmit = e => { e.preventDefault(); anmelden($('#a-name').value, $('#a-pin').value, e.submitter); };
   w.querySelectorAll('[data-demo]').forEach(k => k.onclick = () => anmelden(k.dataset.demo, DEMO_PIN, k));
 }
@@ -793,27 +792,42 @@ function zeigeOrte() {
 const QR_FORMATE = [['a4-klein', 'A4, klein (5 je Zeile)'], ['a4-mittel', 'A4, mittel (3 je Zeile)'], ['a4-gross', 'A4, groß (1 je Seite, als Aushang)'],
   ['dymo-57x32', 'Dymo-Etikett 57 × 32 mm (11354)', '57mm 32mm'], ['dymo-89x36', 'Dymo-Etikett 89 × 36 mm (99012)', '89mm 36mm'], ['dymo-89x28', 'Dymo-Etikett 89 × 28 mm (99010)', '89mm 28mm'],
   ['dymo-101x54', 'Dymo-Etikett 101 × 54 mm (99014)', '101mm 54mm'], ['dymo-25x25', 'Dymo-Etikett 25 × 25 mm (S0929120)', '25mm 25mm']];
-/* Legt Papierformat und Seitenumbruch für den Druck fest: A4-Bogen oder ein Etikett je Seite */
+/* Ausrichtung der Etiketten. „auto“ nennt dem Browser keine Blattgröße: Es gilt das Etikett aus dem Druckertreiber, und der Inhalt dreht sich
+   passend dazu. Nötig, weil der Dymo-Treiber manche Etiketten quer (11354: 57 x 32) und andere hochkant führt (99012: 36 x 89). */
+const QR_LAGEN = [['auto', 'Automatisch (empfohlen)'], ['auto180', 'Automatisch, auf den Kopf gestellt'], ['0', 'Festes Blatt, nicht gedreht'], ['90', 'Festes Blatt, nach rechts gedreht'], ['270', 'Festes Blatt, nach links gedreht']];
+/* Legt Papierformat, Drehung und Seitenumbruch für den Druck fest: A4-Bogen oder ein Etikett je Seite */
 function qrDruck(format) {
   const f = QR_FORMATE.find(x => x[0] === format) || QR_FORMATE[1];
   let s = $('#druckformat');
   if (!s) { s = document.createElement('style'); s.id = 'druckformat'; document.head.append(s); }
-  const [b, h] = (f[2] || '').split(' ');
-  // Etiketten: eine Seite je Code, einen Hauch kleiner als das Etikett, damit nichts auf die nächste Seite rutscht
-  s.textContent = f[2] ? `@page{size:${f[2]};margin:0}@media print{#blatt>h2{display:none}.qrgitter{display:block;margin:0}.qrkarte{border:0;width:calc(${b} - .6mm);height:calc(${h} - .6mm)}.qrkarte:not(:last-child){break-after:page}}`
-    : '@page{size:A4;margin:12mm}' + (f[0] === 'a4-gross' ? '@media print{#blatt>h2{display:none}.qrgitter{display:block;margin:0}.qrkarte{border:0;margin:20mm auto 0}.qrkarte:not(:last-child){break-after:page}}' : '');
+  if (!f[2]) {
+    s.textContent = '@page{size:A4;margin:12mm}' + (f[0] === 'a4-gross' ? '@media print{#blatt>h2{display:none}.qrgitter{display:block;margin:0}.qrkarte{border:0;margin:20mm auto 0}.qrseite:not(:last-child) .qrkarte{break-after:page}}' : '');
+    return f;
+  }
+  // Einen Hauch kleiner als das Etikett, damit nichts auf die nächste Seite rutscht
+  const [b, h] = f[2].split(' ').map(x => parseFloat(x) - .6), lage = qrLage(f[0]);
+  const dreh = { 0: 'none', 90: `translateX(${h}mm) rotate(90deg)`, 180: `translate(${b}mm,${h}mm) rotate(180deg)`, 270: `translateY(${b}mm) rotate(-90deg)` };
+  const seite = w => `.qrseite{width:${w % 180 ? h : b}mm;height:${w % 180 ? b : h}mm}.qrkarte{transform:${dreh[w]}}`;
+  const auto = lage.startsWith('auto'), kopf = lage === 'auto180';
+  s.textContent = `@page{${auto ? '' : 'size:' + (lage === '0' ? f[2] : f[2].split(' ').reverse().join(' ')) + ';'}margin:0}
+@media print{#blatt>h2{display:none}.qrgitter{display:block;margin:0}.qrseite{display:block;position:relative;overflow:hidden;break-inside:avoid}.qrseite:not(:last-child){break-after:page}
+.qrkarte{position:absolute;left:0;top:0;transform-origin:0 0;border:0;max-width:none;width:${b}mm;height:${h}mm}${seite(auto ? (kopf ? 180 : 0) : +lage)}}
+${auto && b !== h ? `@media print and (orientation:portrait){${seite(kopf ? 270 : 90)}}` : ''}`;
   return f;
 }
+const qrLage = format => { const l = (lager.hole('qrlage', {}) || {})[format]; return QR_LAGEN.some(x => x[0] === l) ? l : 'auto'; };
 function zeigeQr(id) {
   if (stand.ich.rolle !== 'admin') return gesperrt();
   const f = qrDruck(lager.hole('qrformat', 'a4-mittel'));
   const l = id === 'alle' ? [...stand.orte].sort((x, y) => ETAGEN.indexOf(x.etage) - ETAGEN.indexOf(y.etage) || x.name.localeCompare(y.name, 'de')) : stand.orte.filter(x => x.id === id);
   $('#blatt').innerHTML = kopf(id === 'alle' ? 'QR-Codes' : 'QR-Code', 'orte') + (l.length ? `<div class="nichtdrucken"><label>Format<select id="qr-format">${QR_FORMATE.map(x => `<option value="${x[0]}">${x[1]}</option>`).join('')}</select></label>
-    <p class="klein" style="margin:8px 0 12px">${f[2] ? 'Für den LabelWriter: im Druckdialog den Dymo-Drucker und dieses Etikett wählen, Ränder „Keine“, Skalierung 100 %. Jeder Code kommt auf ein eigenes Etikett.' : 'Die Vorschau zeigt die Codes in Druckgröße.'}${f[0] === 'dymo-25x25' || f[0] === 'a4-klein' ? ' Bei dieser Größe muss das Handy zum Scannen nah heran.' : ''}</p>
+    <p class="klein" style="margin:8px 0 12px">${f[2] ? 'Im Druckdialog den Dymo-Drucker und als Papierformat genau dieses Etikett wählen, Ränder „Keine“, Skalierung 100 %. Jeder Code kommt auf ein eigenes Etikett. Zur Probe erst einen einzelnen Ort drucken.' : 'Die Vorschau zeigt die Codes in Druckgröße.'}${f[0] === 'dymo-25x25' || f[0] === 'a4-klein' ? ' Bei dieser Größe muss das Handy zum Scannen nah heran.' : ''}</p>
+    ${f[2] ? `<label style="margin-bottom:12px">Ausrichtung<select id="qr-lage">${QR_LAGEN.map(x => `<option value="${x[0]}">${x[1]}</option>`).join('')}</select></label>` : ''}
     <div class="reihe" style="margin-top:0">${druckKnopf()}</div>
     ${DEMO ? '<p class="klein" style="margin-top:8px">In der Demo führen die Codes noch ins Leere. In der eingerichteten App öffnen sie die Meldung für den Ort.</p>' : ''}</div>
-    <div class="qrgitter f-${f[0]}${f[2] && f[0] !== 'dymo-25x25' ? ' quer' : ''}">${l.map(x => `<div class="qrkarte"><div class="qrbild">${qrBild(meldeAdresse(x.id))}</div><div class="qrtext"><strong>${esc(x.name)}</strong><span>Etwas defekt? Code scannen und melden.</span></div></div>`).join('')}</div>` : '<p class="leer">Diesen Ort gibt es nicht mehr.</p>');
+    <div class="qrgitter f-${f[0]}${f[2] && f[0] !== 'dymo-25x25' ? ' quer' : ''}">${l.map(x => `<div class="qrseite"><div class="qrkarte"><div class="qrbild">${qrBild(meldeAdresse(x.id))}</div><div class="qrtext"><strong>${esc(x.name)}</strong><span>Etwas defekt? Code scannen und melden.</span></div></div></div>`).join('')}</div>` : '<p class="leer">Diesen Ort gibt es nicht mehr.</p>');
   if ($('#qr-format')) { $('#qr-format').value = f[0]; $('#qr-format').onchange = e => { lager.setze('qrformat', e.target.value); zeigeQr(id); }; }
+  if ($('#qr-lage')) { $('#qr-lage').value = qrLage(f[0]); $('#qr-lage').onchange = e => { lager.setze('qrlage', { ...lager.hole('qrlage', {}), [f[0]]: e.target.value }); zeigeQr(id); }; }
 }
 
 /* ---------- Monatsbericht ---------- */
@@ -999,7 +1013,7 @@ if (ALS_APP) {
 
 /* ---------- Start ---------- */
 function start() {
-  $('#fassung').textContent = FASSUNG;
+  $('#fassung').textContent = VERSION;
   if (istExtern()) return zeigeExtern();
   if (token && stand) { zeichne(); abgleich(); }
   else if (token) api('sync', {}).catch(e => { if (token && !$('#pinpflicht')) abgemeldet(e.message); });
