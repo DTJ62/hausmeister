@@ -859,16 +859,20 @@ async function qrEtikettBild(ort, f, feld) {
    Je Etikett: Papiername im Dymo-Programm, Kennung, Lage, Breite und Höhe im Drucker, bedruckbares Feld [x, y, b, h] in Leserichtung.
    Maße in Twips (1/1440 Zoll), 4,8 Twips sind ein Druckpunkt. */
 const DYMO = {
-  'dymo-57x32': ['30334 2-1/4 in x 1-1/4 in', 'Small30334', 'Portrait', 3240, 1800, [57.6, 86.4, 3124.8, 1627.2]],
-  'dymo-89x36': ['30321 Large Address', 'LargeAddress', 'Landscape', 2025.6, 5020.8, [321.6, 86.4, 4612.8, 1881.6]],
-  'dymo-89x28': ['30252 Address', 'Address', 'Landscape', 1579.2, 5040, [331.2, 86.4, 4622.4, 1435.2]],
-  'dymo-101x54': ['30323 Shipping', 'Shipping', 'Landscape', 3062.4, 5716.8, [307.2, 86.4, 5323.2, 2918.4]],
-  'dymo-25x25': ['30332 1 in x 1 in', 'Small30332', 'Portrait', 1440, 1440, [81.6, 134.4, 1300.8, 1219.2]]
+  'dymo-57x32': ['30334 2-1/4 in x 1-1/4 in', 'Small30334', 'Portrait', 3240, 1800, [57.6, 86.4, 3124.8, 1627.2], ['Small30334', 'S0722540 multipurpose']],
+  'dymo-89x36': ['30321 Large Address', 'LargeAddress', 'Landscape', 2025.6, 5020.8, [321.6, 86.4, 4612.8, 1881.6], ['LargeAddress']],
+  'dymo-89x28': ['30252 Address', 'Address', 'Landscape', 1579.2, 5040, [331.2, 86.4, 4622.4, 1435.2], ['Address']],
+  'dymo-101x54': ['30323 Shipping', 'Shipping', 'Landscape', 3062.4, 5716.8, [307.2, 86.4, 5323.2, 2918.4], ['Shipping']],
+  'dymo-25x25': ['30332 1 in x 1 in', 'Small30332', 'Portrait', 1440, 1440, [81.6, 134.4, 1300.8, 1219.2], ['Small30332']]
 };
 let dymoDienst = '';
 async function dymoRuf(basis, befehl, daten, ms) {
   const a = await fetch(`${basis}/DYMO/DLS/Printing/${befehl}`, { method: daten ? 'POST' : 'GET', body: daten && new URLSearchParams(daten), cache: 'no-store', signal: AbortSignal.timeout(ms) });
-  const t = await a.text(); if (!a.ok) throw new Error('DYMO ' + a.status);
+  const t = await a.text();
+  if (!a.ok) {
+    let grund = t; try { const j = JSON.parse(t); grund = typeof j === 'string' ? j : j.ExceptionMessage || j.Message || t; } catch { /* reiner Text */ }
+    throw Object.assign(new Error(`${a.status}${grund ? ': ' + grund.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 240) : ''}`), { status: a.status });
+  }
   try { const j = JSON.parse(t); return typeof j === 'string' ? j : String(j); } catch { return t; }
 }
 async function dymoFinden() {
@@ -879,10 +883,29 @@ async function dymoFinden() {
   try { return dymoDienst = await pruefe('https://127.0.0.1:41951'); } catch { /* weitere Anschlüsse */ }
   try { return dymoDienst = await Promise.any(['https://127.0.0.1:', 'https://localhost:'].flatMap(w => Array.from({ length: 10 }, (_, i) => pruefe(w + (41951 + i))))); } catch { return ''; }
 }
-async function dymoXml(ort, f) {
-  const [papier, id, lage, b, h, d] = DYMO[f[0]], p = x => Math.round(x / 4.8), quer = lage === 'Landscape';
-  const bild = await qrEtikettBild(ort, f, { blatt: quer ? [p(h), p(b)] : [p(b), p(h)], druck: d.map(p) });
-  return `<?xml version="1.0" encoding="utf-8"?><DieCutLabel Version="8.0" Units="twips"><PaperOrientation>${lage}</PaperOrientation><Id>${id}</Id><PaperName>${papier}</PaperName><DrawCommands><RoundRectangle X="0" Y="0" Width="${b}" Height="${h}" Rx="270" Ry="270"/></DrawCommands><ObjectInfo><ImageObject><Name>BILD</Name><ForeColor Alpha="255" Red="0" Green="0" Blue="0"/><BackColor Alpha="0" Red="255" Green="255" Blue="255"/><LinkedObjectName></LinkedObjectName><Rotation>Rotation0</Rotation><IsMirrored>False</IsMirrored><IsVariable>False</IsVariable><Image>${bild}</Image><ScaleMode>Uniform</ScaleMode><BorderWidth>0</BorderWidth><BorderColor Alpha="255" Red="0" Green="0" Blue="0"/><HorizontalAlignment>Center</HorizontalAlignment><VerticalAlignment>Center</VerticalAlignment></ImageObject><Bounds X="${d[0]}" Y="${d[1]}" Width="${d[2]}" Height="${d[3]}"/></ObjectInfo></DieCutLabel>`;
+/* Mögliche Fassungen eines Etiketts, die wahrscheinlichste zuerst: neues Format von DYMO Connect (Maße in Zoll), dann das alte von DYMO Label (Twips) */
+async function dymoFassungen(ort, f) {
+  const [papier, id, lage, b, h, d, namen] = DYMO[f[0]], p = x => Math.round(x / 4.8), quer = lage === 'Landscape', z = d.map(x => +(x / 1440).toFixed(4));
+  const bild = await qrEtikettBild(ort, f, { blatt: quer ? [p(h), p(b)] : [p(b), p(h)], druck: d.map(p) }), kopf = '<?xml version="1.0" encoding="utf-8"?>';
+  const farbe = a => `<SolidColorBrush><Color A="${a}" R="0" G="0" B="0"></Color></SolidColorBrush>`;
+  const feld = `<DYMOPoint><X>${z[0]}</X><Y>${z[1]}</Y></DYMOPoint><Size><Width>${z[2]}</Width><Height>${z[3]}</Height></Size>`;
+  // Die Reihenfolge der Elemente ist fest vorgeschrieben
+  const neu = namen.map(n => ['neu ' + n, `${kopf}<DesktopLabel Version="1"><DYMOLabel Version="3"><Description>DYMO Label</Description><Orientation>${lage}</Orientation><LabelName>${n}</LabelName><InitialLength>0</InitialLength><BorderStyle>SolidLine</BorderStyle><DYMORect>${feld}</DYMORect><BorderColor>${farbe(1)}</BorderColor><BorderThickness>1</BorderThickness><Show_Border>False</Show_Border><DynamicLayoutManager><RotationBehavior>ClearObjects</RotationBehavior><LabelObjects><ImageObject><Name>BILD</Name><Brushes><BackgroundBrush>${farbe(0)}</BackgroundBrush><BorderBrush>${farbe(1)}</BorderBrush><StrokeBrush>${farbe(1)}</StrokeBrush><FillBrush>${farbe(0)}</FillBrush></Brushes><Rotation>Rotation0</Rotation><OutlineThickness>1</OutlineThickness><IsOutlined>False</IsOutlined><BorderStyle>SolidLine</BorderStyle><Margin><DYMOThickness Left="0" Top="0" Right="0" Bottom="0" /></Margin><Data>${bild}</Data><ScaleMode>Uniform</ScaleMode><HorizontalAlignment>Center</HorizontalAlignment><VerticalAlignment>Middle</VerticalAlignment><ObjectLayout>${feld}</ObjectLayout></ImageObject></LabelObjects></DynamicLayoutManager></DYMOLabel><LabelApplication>Blank</LabelApplication><DataTable><Columns></Columns><Rows></Rows></DataTable></DesktopLabel>`]);
+  const alt = ['Center', 'Middle'].map(v => ['alt ' + v, `${kopf}<DieCutLabel Version="8.0" Units="twips"><PaperOrientation>${lage}</PaperOrientation><Id>${id}</Id><PaperName>${papier}</PaperName><DrawCommands><RoundRectangle X="0" Y="0" Width="${Math.round(b)}" Height="${Math.round(h)}" Rx="270" Ry="270"/></DrawCommands><ObjectInfo><ImageObject><Name>BILD</Name><ForeColor Alpha="255" Red="0" Green="0" Blue="0"/><BackColor Alpha="0" Red="255" Green="255" Blue="255"/><LinkedObjectName></LinkedObjectName><Rotation>Rotation0</Rotation><IsMirrored>False</IsMirrored><IsVariable>False</IsVariable><Image>${bild}</Image><ScaleMode>Uniform</ScaleMode><BorderWidth>0</BorderWidth><BorderColor Alpha="255" Red="0" Green="0" Blue="0"/><HorizontalAlignment>Center</HorizontalAlignment><VerticalAlignment>${v}</VerticalAlignment></ImageObject><Bounds X="${d[0]}" Y="${d[1]}" Width="${d[2]}" Height="${d[3]}"/></ObjectInfo></DieCutLabel>`]);
+  return [...neu, ...alt];
+}
+// Sendet ein Etikett. Lehnt das Dymo-Programm die Fassung ab (dann wurde nichts gedruckt), kommt die nächste an die Reihe.
+async function dymoSenden(basis, drucker, ort, f) {
+  const gut = lager.hole('dymofassung', {})?.[f[0]], alle = await dymoFassungen(ort, f); let erster;
+  for (const [name, labelXml] of alle.sort((x, y) => (y[0] === gut) - (x[0] === gut))) {
+    try {
+      const a = await dymoRuf(basis, 'PrintLabel', { printerName: drucker, printParamsXml: '<?xml version="1.0" encoding="utf-8"?><LabelWriterPrintParams><Copies>1</Copies><PrintQuality>BarcodeAndGraphics</PrintQuality></LabelWriterPrintParams>', labelXml, labelSetXml: '' }, 30000);
+      if (/^\s*false/i.test(a)) throw new Error('Auftrag nicht gestartet');
+      if (name !== gut) lager.setze('dymofassung', { ...lager.hole('dymofassung', {}), [f[0]]: name });
+      return;
+    } catch (e) { erster = erster || e; if (e.status !== 400 && e.status !== 500) throw e; }
+  }
+  throw erster;
 }
 async function dymoDrucken(orte, f, knopf) {
   const lage = $('#dymo-lage'), sage = (t, fehler) => { if (lage.isConnected) { lage.textContent = t; lage.className = fehler ? 'fehler' : 'klein'; } };
@@ -901,8 +924,7 @@ async function dymoDrucken(orte, f, knopf) {
     if (!d) return sage(drucker.length ? `Der Drucker „${wert(drucker[0], 'Name')}“ ist nicht verbunden (Code D2). Ist er eingeschaltet und angeschlossen?` : 'Das Dymo-Programm kennt keinen LabelWriter (Code D3).', true);
     for (const o of orte) {
       sage(`Drucke ${fertig + 1} von ${orte.length} auf „${wert(d, 'Name')}“.`);
-      const a = await dymoRuf(basis, 'PrintLabel', { printerName: wert(d, 'Name'), printParamsXml: '', labelXml: await dymoXml(o, f), labelSetXml: '' }, 30000);
-      if (/^\s*false/i.test(a)) throw new Error('abgelehnt');
+      await dymoSenden(basis, wert(d, 'Name'), o, f);
       fertig++;
     }
     sage(`${fertig === 1 ? 'Ein Etikett' : fertig + ' Etiketten'} an „${wert(d, 'Name')}“ gesendet.`);
