@@ -816,6 +816,52 @@ ${auto && b !== h ? `@media print and (orientation:portrait){${seite(kopf ? 270 
   return f;
 }
 const qrLage = format => { const l = (lager.hole('qrlage', {}) || {})[format]; return QR_LAGEN.some(x => x[0] === l) ? l : 'auto'; };
+/* Etikett als fertiges Bild mit 300 dpi. Für das Dymo-Programm, weil der Druck aus dem Browser das 11354 quer zum Etikett ausgibt. */
+async function qrEtikettBild(ort, f) {
+  const P = 300 / 25.4, [b, h] = f[2].split(' ').map(x => Math.round(parseFloat(x) * P)), c = document.createElement('canvas'), g = c.getContext('2d');
+  c.width = b; c.height = h; g.fillStyle = '#fff'; g.fillRect(0, 0, b, h); g.fillStyle = '#000'; g.textBaseline = 'top';
+  const q = qrcode(0, 'M'); q.addData(meldeAdresse(ort.id)); q.make();
+  const n = q.getModuleCount(), klein = b === h, rand = Math.round((klein ? 1.8 : 2) * P), seite = Math.round((b > 1000 ? 6.2 : 2.5) * P);
+  const m = Math.floor((klein ? h - 2 * rand - 2.4 * P : h - 2 * rand) / n), k = m * n, x0 = klein ? Math.round((b - k) / 2) : seite, y0 = klein ? rand : Math.round((h - k) / 2);
+  for (let z = 0; z < n; z++) for (let s = 0; s < n; s++) if (q.isDark(z, s)) g.fillRect(x0 + s * m, y0 + z * m, m, m);
+  const schrift = (px, fett) => { g.font = `${fett ? 700 : 400} ${px}px Arial, Helvetica, sans-serif`; };
+  const umbruch = (text, breite) => {
+    const zeilen = [];
+    for (let wort of text.split(/\s+/)) {
+      const letzte = zeilen[zeilen.length - 1];
+      if (letzte && g.measureText(letzte + ' ' + wort).width <= breite) { zeilen[zeilen.length - 1] = letzte + ' ' + wort; continue; }
+      while (g.measureText(wort).width > breite && wort.length > 1) { let i = wort.length - 1; while (i > 1 && g.measureText(wort.slice(0, i)).width > breite) i--; zeilen.push(wort.slice(0, i)); wort = wort.slice(i); }
+      zeilen.push(wort);
+    }
+    return zeilen;
+  };
+  if (klein) {
+    let px = Math.round(2 * P); schrift(px, 1); while (px > 12 && g.measureText(ort.name).width > b - 2 * rand) schrift(--px, 1);
+    g.textAlign = 'center'; g.fillText(ort.name, b / 2, y0 + k + .3 * P, b - 2 * rand);
+  } else {
+    const x = x0 + k + Math.round(2.5 * P), breite = b - x - seite; let gross = Math.round(h * .125), a, t, hoch;
+    for (; ; gross--) {
+      schrift(gross, 1); a = umbruch(ort.name, breite); const kl = Math.max(20, Math.round(gross * .66)); schrift(kl); t = umbruch('Etwas defekt? Code scannen und melden.', breite);
+      hoch = a.length * gross * 1.15 + kl * .4 + t.length * kl * 1.2; if (hoch <= h - 2 * rand || gross <= 20) { let y = (h - hoch) / 2; schrift(gross, 1); a.forEach(z => { g.fillText(z, x, y); y += gross * 1.15; }); y += kl * .4; schrift(kl); t.forEach(z => { g.fillText(z, x, y); y += kl * 1.2; }); break; }
+    }
+  }
+  // Auflösung (300 dpi) in die PNG-Datei schreiben, damit das Bild gleich in Etikettengröße eingefügt wird
+  const roh = new Uint8Array(await (await new Promise(r => c.toBlob(r, 'image/png'))).arrayBuffer()), phys = new Uint8Array(21), v = new DataView(phys.buffer);
+  v.setUint32(0, 9); phys.set([112, 72, 89, 115], 4); v.setUint32(8, 11811); v.setUint32(12, 11811); phys[16] = 1;
+  let crc = -1; for (let i = 4; i < 17; i++) { crc ^= phys[i]; for (let j = 0; j < 8; j++) crc = crc & 1 ? (crc >>> 1) ^ 0xEDB88320 : crc >>> 1; } v.setUint32(17, (crc ^ -1) >>> 0);
+  return new Blob([roh.slice(0, 33), phys, roh.slice(33)], { type: 'image/png' });
+}
+async function qrBilderSpeichern(orte, f, knopf) {
+  knopf.disabled = true;
+  try {
+    for (const o of orte) {
+      const a = document.createElement('a'), u = URL.createObjectURL(await qrEtikettBild(o, f));
+      a.href = u; a.download = `Etikett ${o.name.replace(/[^\p{L}\p{N} ._-]+/gu, ' ').trim() || o.id}.png`; document.body.append(a); a.click(); a.remove();
+      setTimeout(() => URL.revokeObjectURL(u), 20000); await new Promise(r => setTimeout(r, 350));
+    }
+    melde(orte.length === 1 ? 'Das Etikett ist als Bild gespeichert.' : `${orte.length} Etiketten sind als Bilder gespeichert.`);
+  } finally { knopf.disabled = false; }
+}
 function zeigeQr(id) {
   if (stand.ich.rolle !== 'admin') return gesperrt();
   const f = qrDruck(lager.hole('qrformat', 'a4-mittel'));
@@ -823,10 +869,12 @@ function zeigeQr(id) {
   $('#blatt').innerHTML = kopf(id === 'alle' ? 'QR-Codes' : 'QR-Code', 'orte') + (l.length ? `<div class="nichtdrucken"><label>Format<select id="qr-format">${QR_FORMATE.map(x => `<option value="${x[0]}">${x[1]}</option>`).join('')}</select></label>
     <p class="klein" style="margin:8px 0 12px">${f[2] ? 'Im Druckdialog den Dymo-Drucker und als Papierformat genau dieses Etikett wählen, Ränder „Keine“, Skalierung 100 %. Jeder Code kommt auf ein eigenes Etikett. Zur Probe erst einen einzelnen Ort drucken.' : 'Die Vorschau zeigt die Codes in Druckgröße.'}${f[0] === 'dymo-25x25' || f[0] === 'a4-klein' ? ' Bei dieser Größe muss das Handy zum Scannen nah heran.' : ''}</p>
     ${f[2] ? `<label style="margin-bottom:12px">Ausrichtung<select id="qr-lage">${QR_LAGEN.map(x => `<option value="${x[0]}">${x[1]}</option>`).join('')}</select></label>` : ''}
-    <div class="reihe" style="margin-top:0">${druckKnopf()}</div>
+    <div class="reihe" style="margin-top:0">${druckKnopf()}${f[2] ? `<button type="button" class="zweit" id="qr-bild">${l.length > 1 ? 'Etiketten als Bilder speichern' : 'Etikett als Bild speichern'}</button>` : ''}</div>
+    ${f[2] ? '<p class="klein" style="margin-top:8px">Druckt der Browser das Etikett verdreht, das Bild speichern und im Dymo-Programm auf das passende Etikett einfügen.</p>' : ''}
     ${DEMO ? '<p class="klein" style="margin-top:8px">In der Demo führen die Codes noch ins Leere. In der eingerichteten App öffnen sie die Meldung für den Ort.</p>' : ''}</div>
     <div class="qrgitter f-${f[0]}${f[2] && f[0] !== 'dymo-25x25' ? ' quer' : ''}">${l.map(x => `<div class="qrseite"><div class="qrkarte"><div class="qrbild">${qrBild(meldeAdresse(x.id))}</div><div class="qrtext"><strong>${esc(x.name)}</strong><span>Etwas defekt? Code scannen und melden.</span></div></div></div>`).join('')}</div>` : '<p class="leer">Diesen Ort gibt es nicht mehr.</p>');
   if ($('#qr-format')) { $('#qr-format').value = f[0]; $('#qr-format').onchange = e => { lager.setze('qrformat', e.target.value); zeigeQr(id); }; }
+  if ($('#qr-bild')) $('#qr-bild').onclick = e => qrBilderSpeichern(l, f, e.currentTarget);
   if ($('#qr-lage')) { $('#qr-lage').value = qrLage(f[0]); $('#qr-lage').onchange = e => { lager.setze('qrlage', { ...lager.hole('qrlage', {}), [f[0]]: e.target.value }); zeigeQr(id); }; }
 }
 
