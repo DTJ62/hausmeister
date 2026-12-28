@@ -379,7 +379,12 @@ function zeichneListe() {
     const dran = o.filter(a => (a.faellig && a.faellig <= h) || a.dringend || a.zustand === 'arbeit' || a.zustand === 'extern').sort((a, b) => b.dringend - a.dringend);
     // Termine mit Uhrzeit stehen oben in der Reihenfolge des Tages, die nächsten Tage als Vorschau unten
     const jetzt = dran.filter(a => a.uhrzeit && a.faellig === h).sort((a, b) => a.uhrzeit < b.uhrzeit ? -1 : 1), rest = dran.filter(a => !jetzt.includes(a)), woche = terminNr(h, 'tage', 1, 7);
+    const frei = o.filter(a => !dran.includes(a)).sort((a, b) => (a.zustand === 'wartet') - (b.zustand === 'wartet')); // sonst bleibt die Reihenfolge von oben
     gruppen = [['Termine heute', jetzt], ...[...ETAGEN, ''].map(e => [e || 'Ohne Stockwerk', rest.filter(a => etageVon(a) === e)]),
+      // Danach die Arbeit für freie Zeit: erst alles ohne Termin (Ältestes zuerst, Wartendes ans Ende), dann was sich vorziehen lässt.
+      // Serien nicht: Vorzeitig erledigt würde sich ihr Rhythmus verschieben.
+      [dran.length ? 'Ohne Termin, wenn Zeit ist' : 'Ohne Termin, jetzt möglich', frei.filter(a => !a.faellig)],
+      ['Kann vorgezogen werden', frei.filter(a => a.faellig && !a.uhrzeit && !a.wiederholung && a.faellig <= woche)],
       ['Termine der nächsten 7 Tage', o.filter(a => a.uhrzeit && a.faellig > h && a.faellig <= woche && !dran.includes(a))]];
   } else {
     const woche = terminNr(h, 'tage', 1, 7);
