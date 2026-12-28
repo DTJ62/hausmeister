@@ -32,12 +32,22 @@ function demoDb() {
     a(5, 'Türschließer nachstellen', 'Personaleingang', 'Die Tür fällt zu schnell zu.', null, 'mitarbeiter', null, false, 90, 0, { zustand: 'wartet', zustandText: 'Ersatzteil bestellt' });
     a(6, 'Wasserhahn tropft', 'kueche1', '', -3, 'mitarbeiter', null, false, 130, 70, { erledigtNotiz: 'Dichtung getauscht.' });
     a(7, 'Reifenwechsel Praxisfahrzeuge', 'garage', 'Winterreifen liegen im Lager.', 9, 'admin', null, false, 30);
+    fahrtBeispiel();
     d.Rueckfragen.push({ id: 'frage-0001', aufgabe: 'aufgabe-3', von: 'demo-hausmeister', am: new Date(Date.now() - 5 * 36e5).toISOString(), text: 'Kann der Stuhl auch weg?' });
     d.Anlagen.push({ id: 'anlage-1', name: 'Aufzug', ort: 'Treppenhaus', firma: 'Beispiel Aufzüge GmbH', telefon: '06157 555-0100', intervall: 12, naechste: plus(20), letzte: '', notiz: 'Notruf steht im Aufzug.' },
       { id: 'anlage-2', name: 'Heizung', ort: 'Keller', firma: 'Muster Heizungsbau', telefon: '06157 555-0134', intervall: 12, naechste: plus(-5), letzte: '', notiz: '' },
       { id: 'anlage-3', name: 'Klimaanlage', ort: 'Dach', firma: 'Beispiel Klimatechnik', telefon: '06157 555-0178', intervall: 6, naechste: plus(120), letzte: '', notiz: '' });
   }
+  /* Ein Fahrdienst als Beispiel, mit erfundenem Namen */
+  function fahrtBeispiel() {
+    var am = new Date(Date.now() - 6 * 36e5).toISOString(), f = plus(1);
+    d.Aufgaben.push({ id: 'aufgabe-fahrt', titel: 'Fahrdienst', ort: '', ortId: '', bereich: '', beschreibung: 'Bitte klingeln, der Fahrgast braucht etwas Zeit.', faellig: f, uhrzeit: '09:30', serienstart: f,
+      erstelltVon: 'demo-admin', erstelltAm: am, geaendertAm: am, wiederholung: null, dringend: false, fotos: [], art: 'fahrt', punkte: [], folge: '', status: 'offen', erledigtVon: '', erledigtAm: '',
+      fahrt: { gast: 'Martin Mustermann', von: 'Musterstraße 123, Frankfurt', nach: 'Klinik', tel: '069 555-0142' } });
+    d.mitFahrt = 1;
+  }
   if (!d || !d.Benutzer || !d.Orte) neu();
+  else if (!d.mitFahrt) { fahrtBeispiel(); sichern(); }
   function sichern() { try { localStorage.setItem(K, JSON.stringify(d)); } catch (e) {} }
   function stelle(n, id) { return d[n].map(function (o) { return o.id; }).indexOf(id); }
   return {

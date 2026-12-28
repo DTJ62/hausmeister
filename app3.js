@@ -217,14 +217,17 @@ function zeigeEinstellungen() {
     <h3 style="margin-top:10px">QR-Codes und Etiketten</h3>
     <label>Text unter dem Namen des Ortes<input id="es-qrtext" maxlength="60" value="${esc(es.qrText || STANDARD.qrText)}"></label>
     <label>Zusatzzeile<small>Zum Beispiel der Name der Klinik. Leer lassen für keine.</small><input id="es-qrzusatz" maxlength="40" value="${esc(es.qrZusatz)}"></label>
+    <h3 style="margin-top:10px">Fahrdienste</h3>
+    <label>Angaben zu Fahrgast, Adressen und Telefon<select id="es-fahrt"><option value="0">Behalten</option><option value="30">30 Tage nach der Fahrt löschen</option><option value="90">90 Tage nach der Fahrt löschen</option></select></label>
+    <p class="klein" style="margin-top:-10px">Gelöscht werden auch Beschreibung, Notiz und Rückfragen der Fahrt. Dass sie stattfand, wann und wer gefahren ist, bleibt stehen.</p>
     <p class="fehler" role="alert"></p><button class="knopf" style="justify-self:start">Speichern</button></form>
     ${DEMO ? '' : `<section class="abschnitt"><h3>Sicherungskopie</h3><p class="klein">Einmal pro Woche legt der Server eine Kopie aller Daten in Google Drive ab, im Ordner „Hausmeister-App Sicherungen“. Die letzten acht bleiben erhalten. ${sich ? 'Letzte Kopie: ' + esc(tag(sich)) + '.' : 'Noch keine Kopie vorhanden, die erste entsteht am nächsten Morgen.'}</p></section>`}`;
-  $('#es-neu').value = es.neuMeldung === 'dringend' ? 'dringend' : 'alle';
+  $('#es-neu').value = es.neuMeldung === 'dringend' ? 'dringend' : 'alle'; $('#es-fahrt').value = String(es.fahrtLoeschen || 0);
   $('#einstform').onsubmit = async e => {
     e.preventDefault(); const k = e.submitter, f = $('#einstform .fehler'); f.textContent = ''; k.disabled = true;
     try {
       await api('einstellungenSpeichern', { bereiche: $('#es-bereiche').value.split('\n'), schnell: $('#es-schnell').value.split('\n'), tagesmail: $('#es-mail').checked,
-        morgens: $('#es-morgens').checked, neuMeldung: $('#es-neu').value, qrText: $('#es-qrtext').value, qrZusatz: $('#es-qrzusatz').value });
+        morgens: $('#es-morgens').checked, neuMeldung: $('#es-neu').value, qrText: $('#es-qrtext').value, qrZusatz: $('#es-qrzusatz').value, fahrtLoeschen: +$('#es-fahrt').value });
       melde('Einstellungen gespeichert.'); zeigeEinstellungen();
     } catch (x) { f.textContent = x.message; k.disabled = false; }
   };
@@ -253,10 +256,10 @@ function exportTabelle(aufgaben) {
   const zeit = iso => iso ? stempel(iso).replace(' Uhr', '') : '', datum = t => t ? t.split('-').reverse().join('.') : '';
   // Semikolon als Trenner für das deutsche Excel; Texte, die wie eine Formel beginnen, bekommen ein Hochkomma davor
   const zelle = v => { v = String(v ?? ''); if (/^[=+\-@\t\r]/.test(v)) v = "'" + v; return /[";\n\r]/.test(v) ? '"' + v.replace(/"/g, '""') + '"' : v; };
-  const kopfzeile = ['Titel', 'Ort', 'Stockwerk', 'Bereich', 'Status', 'Dringend', 'Termin', 'Wiederholung', 'Gemeldet von', 'Gemeldet am', 'Erledigt von', 'Erledigt am', 'Tage bis zur Erledigung', 'Notiz zur Erledigung', 'Rundgang: Mängel', 'Rückfragen', 'Anlage', 'Fremdfirma', 'Beschreibung'];
+  const kopfzeile = ['Titel', 'Ort', 'Stockwerk', 'Bereich', 'Status', 'Dringend', 'Termin', 'Uhrzeit', 'Fahrt von', 'Fahrt nach', 'Wiederholung', 'Gemeldet von', 'Gemeldet am', 'Erledigt von', 'Erledigt am', 'Tage bis zur Erledigung', 'Notiz zur Erledigung', 'Rundgang: Mängel', 'Rückfragen', 'Anlage', 'Fremdfirma', 'Beschreibung'];
   const zeilen = aufgaben.map(a => {
     const zu = a.status === 'erledigt', rund = (a.punkte || []).length > 0;
-    return [a.titel, a.ort, etageVon(a), a.bereich, zu ? 'Erledigt' : zustandText(a) || 'Offen', a.dringend ? 'ja' : 'nein', datum(a.faellig), rhythmus(a.wiederholung), wer(a.erstelltVon), zeit(a.erstelltAm),
+    return [a.titel, a.ort, etageVon(a), a.bereich, zu ? 'Erledigt' : zustandText(a) || 'Offen', a.dringend ? 'ja' : 'nein', datum(a.faellig), a.uhrzeit, a.fahrt?.von, a.fahrt?.nach, rhythmus(a.wiederholung), wer(a.erstelltVon), zeit(a.erstelltAm),
       zu ? wer(a.erledigtVon) : '', zeit(a.erledigtAm), zu ? String(Math.round((Date.parse(a.erledigtAm) - Date.parse(a.erstelltAm)) / 864e4) / 10).replace('.', ',') : '', a.erledigtNotiz,
       rund && zu ? (a.ergebnis || []).filter(x => !x.ok).length : '', a.fragen || 0, stand.anlagen.find(x => x.id === a.anlageId)?.name, a.externName, a.beschreibung];
   });

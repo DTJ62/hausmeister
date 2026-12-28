@@ -11,10 +11,12 @@ var STANDARD = {
   tagesmail: true,      // Übersicht für Administratoren: was liegen bleibt
   neuMeldung: 'alle',   // Hausmeister benachrichtigen: bei jeder neuen Meldung ('alle') oder nur bei dringenden ('dringend')
   morgens: true,        // Morgenübersicht für den Hausmeister, montags bis freitags
-  qrText: 'Etwas defekt? Code scannen und melden.', qrZusatz: ''
+  qrText: 'Etwas defekt? Code scannen und melden.', qrZusatz: '',
+  fahrtLoeschen: 0      // Angaben zu Fahrdiensten so viele Tage nach der Erledigung löschen (0 = behalten)
 };
 var MAX_SCHNELL = 12;
 var JPEG = /^\/9j\/[A-Za-z0-9+\/]+=*$/;
+var UHRZEIT = /^([01]\d|2[0-3]):[0-5]\d$/;
 var OHNE_REV = { pushAn: 1, pushAus: 1 };
 
 function Abbruch(text, code) { this.text = text; this.code = code || 'FEHLER'; }
@@ -24,6 +26,12 @@ function id_(v) { v = String(v || ''); pruefe(/^[A-Za-z0-9-]{8,64}$/.test(v), 'U
 function zwei_(n) { return (n < 10 ? '0' : '') + n; }
 function liste_(v, max, laenge) { return (Array.isArray(v) ? v : []).map(function (x) { return text_(x, laenge); }).filter(Boolean).slice(0, max); }
 function intern_(ich) { return ich.rolle !== 'mitarbeiter'; }
+/* Fahrdienste nennen Personen und Adressen. Sie sieht nur, wer sie fährt, verwaltet oder eingetragen hat. */
+function sieht_(a, ich) { return a.art !== 'fahrt' || intern_(ich) || a.erstelltVon === ich.id; }
+function datumDe_(s) { return String(s || '').split('-').reverse().join('.'); }
+function wann_(a) { return datumDe_(a.faellig) + (a.uhrzeit ? ' um ' + a.uhrzeit + ' Uhr' : ''); }
+/* Bezeichnung einer Aufgabe in Nachrichten. E-Mails verlassen das Haus, deshalb steht bei Fahrdiensten nur der Termin darin. */
+function kurz_(a) { return a.art === 'fahrt' ? 'Fahrdienst am ' + wann_(a) : a.titel; }
 
 function istDatum(s) {
   var m = /^(\d{4})-(\d\d)-(\d\d)$/.exec(s);
@@ -94,7 +102,7 @@ function stand_(db, ich) {
   var rev = db.rev(); // zuerst lesen, damit nie neuere Daten als "alt" gelten
   var grenze = new Date(Date.parse(db.jetzt()) - ARCHIV_TAGE * 864e5).toISOString(), da = {};
   // Ältere erledigte Aufgaben liegen im Archiv und werden nur auf Wunsch geladen
-  var aufgaben = db.alle('Aufgaben').filter(function (a) { return a.status === 'offen' || a.erledigtAm >= grenze; });
+  var aufgaben = db.alle('Aufgaben').filter(function (a) { return (a.status === 'offen' || a.erledigtAm >= grenze) && sieht_(a, ich); });
   aufgaben.forEach(function (a) { da[a.id] = 1; });
   return {
     rev: rev,
@@ -191,9 +199,17 @@ var AKTIONEN = {
       pruefe(alt.geaendertAm === req.basis, 'Die Aufgabe wurde inzwischen geändert. Bitte neu öffnen.');
     }
     var a = alt || { id: id, erstelltVon: ich.id, erstelltAm: jetzt, status: 'offen', erledigtVon: '', erledigtAm: '', folge: '', serienstart: '' };
-    var titel = text_(e.titel, 120), faellig = text_(e.faellig, 10), w = null;
+    var vorher = alt ? { wann: wann_(alt), fahrt: JSON.stringify(alt.fahrt || null), termin: !!alt.uhrzeit } : null;
+    var titel = text_(e.titel, 120) || (e.fahrt ? 'Fahrdienst' : ''), faellig = text_(e.faellig, 10), uhrzeit = text_(e.uhrzeit, 5), w = null, fahrt = null;
     pruefe(titel, 'Bitte kurz angeben, was zu tun ist.');
     pruefe(!faellig || istDatum(faellig), 'Das Datum ist ungültig.');
+    pruefe(!uhrzeit || UHRZEIT.test(uhrzeit), 'Die Uhrzeit ist ungültig.');
+    pruefe(!uhrzeit || faellig, 'Zur Uhrzeit fehlt das Datum.');
+    if (e.fahrt) {
+      fahrt = { gast: text_(e.fahrt.gast, 80), von: text_(e.fahrt.von, 160), nach: text_(e.fahrt.nach, 160), tel: text_(e.fahrt.tel, 40) };
+      pruefe(faellig && uhrzeit, 'Für einen Fahrdienst bitte Datum und Uhrzeit angeben.');
+      pruefe(fahrt.von, 'Bitte angeben, wo abgeholt wird.');
+    }
     if (e.wiederholung) {
       w = { n: Math.floor(Number(e.wiederholung.n)), einheit: String(e.wiederholung.einheit) };
       pruefe(w.n >= 1 && w.n <= 365 && ['tage', 'wochen', 'monate'].indexOf(w.einheit) >= 0, 'Der Zeitraum ist ungültig.');
@@ -201,10 +217,11 @@ var AKTIONEN = {
     }
     var punkte = liste_(e.punkte, 40, 200);
     pruefe(!punkte.length || intern_(ich), 'Rundgänge legt der Hausmeister oder ein Administrator an.');
-    var wunsch = Array.isArray(e.fotos) ? e.fotos : [], vorher = alt ? alt.fotos : [];
+    pruefe(!(fahrt && punkte.length), 'Ein Fahrdienst kann nicht zugleich ein Rundgang sein.');
+    var wunsch = Array.isArray(e.fotos) ? e.fotos : [], fotosVorher = alt ? alt.fotos : [];
     pruefe(wunsch.length <= MAX_FOTOS, 'Höchstens ' + MAX_FOTOS + ' Fotos je Aufgabe.');
     wunsch.forEach(function (f) {
-      pruefe(f && (f.id ? vorher.indexOf(f.id) >= 0 : JPEG.test(f.jpeg || '') && f.jpeg.length < 4e6), 'Ein Foto konnte nicht gelesen werden.');
+      pruefe(f && (f.id ? fotosVorher.indexOf(f.id) >= 0 : JPEG.test(f.jpeg || '') && f.jpeg.length < 4e6), 'Ein Foto konnte nicht gelesen werden.');
     });
     var ort = e.ortId ? db.alle('Orte').filter(function (o) { return o.id === e.ortId; })[0] : null;
     if (!alt || alt.faellig !== faellig || JSON.stringify(alt.wiederholung) !== JSON.stringify(w)) a.serienstart = faellig;
@@ -216,19 +233,35 @@ var AKTIONEN = {
     a.titel = titel; a.beschreibung = text_(e.beschreibung, 2000);
     a.ortId = ort ? ort.id : ''; a.ort = text_(e.ort, 120) || (ort ? ort.name : '');
     a.bereich = text_(e.bereich, 40) || (ort ? ort.bereich : '');
-    a.art = punkte.length ? 'rundgang' : ''; a.punkte = punkte;
-    a.dringend = !!e.dringend; a.faellig = faellig; a.wiederholung = w; a.geaendertAm = jetzt;
+    a.art = fahrt ? 'fahrt' : punkte.length ? 'rundgang' : ''; a.punkte = punkte; a.fahrt = fahrt;
+    if (fahrt) linkWeg_(db, a); // ein Link für Fremdfirmen passt nicht zu einem Fahrdienst
+    a.dringend = !!e.dringend; a.faellig = faellig; a.uhrzeit = uhrzeit; a.wiederholung = w; a.geaendertAm = jetzt;
     db.setze('Aufgaben', a);
-    fotoFrei_(db, vorher);
-    if (!alt && (a.dringend || einstellungen_(db).neuMeldung !== 'dringend')) {
-      benachrichtige_(db, rolle_(db, ['hausmeister']), (a.dringend ? 'Dringend: ' : 'Neue Meldung: ') + titel,
-        ich.name + (a.dringend ? ' meldet dringend:' : ' meldet:') + '\n\n' + titel + (a.ort ? '\nOrt: ' + a.ort : '') + (a.beschreibung ? '\n\n' + a.beschreibung : ''), a.id, ich.id);
+    fotoFrei_(db, fotosVorher);
+    var hm = rolle_(db, ['hausmeister']), app = '\n\nDie Einzelheiten stehen in der App.';
+    if (!alt) {
+      if (fahrt) benachrichtige_(db, hm, 'Neuer ' + kurz_(a), ich.name + ' hat einen Fahrdienst eingetragen: ' + wann_(a) + '.' + app, a.id, ich.id);
+      // Ein Termin mit Uhrzeit wird immer gemeldet, auch wenn sonst nur Dringendes gemeldet wird
+      else if (uhrzeit || a.dringend || einstellungen_(db).neuMeldung !== 'dringend') {
+        benachrichtige_(db, hm, (a.dringend ? 'Dringend: ' : uhrzeit ? 'Neuer Termin: ' : 'Neue Meldung: ') + titel,
+          ich.name + (a.dringend ? ' meldet dringend:' : ' meldet:') + '\n\n' + titel + (uhrzeit ? '\nTermin: ' + wann_(a) : '') + (a.ort ? '\nOrt: ' + a.ort : '') + (a.beschreibung ? '\n\n' + a.beschreibung : ''), a.id, ich.id);
+      }
+    } else if ((vorher.termin || uhrzeit) && (vorher.wann !== wann_(a) || vorher.fahrt !== JSON.stringify(fahrt))) {
+      // Verschobene Termine und geänderte Fahrten müssen beim Hausmeister ankommen
+      var bisher = vorher.wann !== wann_(a) ? ' Bisher: ' + vorher.wann + '.' : '';
+      if (fahrt || vorher.fahrt !== 'null') benachrichtige_(db, hm, 'Geändert: ' + kurz_(a), ich.name + ' hat den Fahrdienst geändert. Er ist jetzt am ' + wann_(a) + '.' + bisher + app, a.id, ich.id);
+      else benachrichtige_(db, hm, 'Termin geändert: ' + titel, ich.name + ' hat den Termin geändert:\n\n' + titel + '\nJetzt: ' + wann_(a) + '.' + bisher, a.id, ich.id);
     }
   },
 
   aufgabeLoeschen: function (req, db, ich) {
     var a = finde_(db, 'Aufgaben', req.id);
     pruefe(ich.rolle === 'admin' || (a.erstelltVon === ich.id && a.status === 'offen'), 'Löschen kann nur der Ersteller (solange offen) oder ein Administrator.');
+    // Ein abgesagter Termin, der noch bevorsteht, muss beim Hausmeister ankommen
+    if (a.status === 'offen' && a.uhrzeit && a.faellig >= db.heute()) {
+      benachrichtige_(db, rolle_(db, ['hausmeister']), 'Abgesagt: ' + kurz_(a) + (a.art === 'fahrt' ? '' : ' am ' + wann_(a)),
+        ich.name + ' hat ' + (a.art === 'fahrt' ? 'den Fahrdienst am ' + wann_(a) : 'den Termin „' + a.titel + '“ am ' + wann_(a)) + ' gelöscht.', '', ich.id);
+    }
     linkWeg_(db, a);
     db.loesche('Aufgaben', a.id);
     db.alle('Rueckfragen').forEach(function (n) { if (n.aufgabe === a.id) db.loesche('Rueckfragen', n.id); });
@@ -288,8 +321,8 @@ var AKTIONEN = {
     }
     // Wer gemeldet hat, erfährt, dass es erledigt ist. Bei Serien wäre das jedes Mal dieselbe Nachricht.
     if (!a.wiederholung) {
-      benachrichtige_(db, [a.erstelltVon], 'Erledigt: ' + a.titel,
-        ich.name + ' hat Deine Meldung erledigt:\n\n' + a.titel + (a.ort ? '\nOrt: ' + a.ort : '') + (a.erledigtNotiz ? '\n\n' + a.erledigtNotiz : ''), a.id, ich.id);
+      benachrichtige_(db, [a.erstelltVon], 'Erledigt: ' + kurz_(a), a.art === 'fahrt' ? ich.name + ' hat den Fahrdienst am ' + wann_(a) + ' als erledigt gemeldet.'
+        : ich.name + ' hat Deine Meldung erledigt:\n\n' + a.titel + (a.ort ? '\nOrt: ' + a.ort : '') + (a.erledigtNotiz ? '\n\n' + a.erledigtNotiz : ''), a.id, ich.id);
     }
   },
 
@@ -322,9 +355,9 @@ var AKTIONEN = {
     a.geaendertAm = db.jetzt();
     db.setze('Aufgaben', a);
     if (neuWartet) {
-      benachrichtige_(db, [a.erstelltVon], 'Wartet: ' + a.titel,
-        ich.name + ' kann Deine Meldung noch nicht erledigen' + (worauf ? '. Es wird gewartet auf: ' + worauf : '.') +
-          '\n\nAufgabe: ' + a.titel + (a.ort ? '\nOrt: ' + a.ort : ''), a.id, ich.id);
+      benachrichtige_(db, [a.erstelltVon], 'Wartet: ' + kurz_(a),
+        ich.name + ' kann Deine Meldung noch nicht erledigen' + (worauf && a.art !== 'fahrt' ? '. Es wird gewartet auf: ' + worauf : '.') +
+          '\n\nAufgabe: ' + kurz_(a) + (a.ort && a.art !== 'fahrt' ? '\nOrt: ' + a.ort : ''), a.id, ich.id);
     }
   },
 
@@ -338,15 +371,16 @@ var AKTIONEN = {
     // Die Frage geht an den Ersteller, dessen Antwort an alle, die gefragt haben
     var antwort = ich.id === a.erstelltVon;
     benachrichtige_(db, antwort ? verlauf.map(function (n) { return n.von; }) : [a.erstelltVon],
-      (antwort ? 'Antwort' : 'Rückfrage') + ' zu: ' + a.titel,
-      ich.name + (antwort ? ' hat auf Deine Rückfrage geantwortet' : ' hat eine Rückfrage zu Deiner Aufgabe') + ':\n\n' + t +
-        '\n\nAufgabe: ' + a.titel + (a.ort ? '\nOrt: ' + a.ort : ''), a.id, ich.id);
+      (antwort ? 'Antwort' : 'Rückfrage') + ' zu: ' + kurz_(a),
+      ich.name + (antwort ? ' hat auf Deine Rückfrage geantwortet' : ' hat eine Rückfrage zu Deiner Aufgabe') +
+        (a.art === 'fahrt' ? '. Der Text steht in der App.\n\nAufgabe: ' + kurz_(a) : ':\n\n' + t + '\n\nAufgabe: ' + a.titel + (a.ort ? '\nOrt: ' + a.ort : '')), a.id, ich.id);
   },
 
   linkErstellen: function (req, db, ich) {
     pruefe(intern_(ich), 'Links für Fremdfirmen erstellt der Hausmeister oder ein Administrator.');
     var a = finde_(db, 'Aufgaben', req.id);
     pruefe(a.status === 'offen', 'Die Aufgabe ist bereits erledigt.');
+    pruefe(a.art !== 'fahrt', 'Für Fahrdienste gibt es keinen Link für Fremdfirmen.');
     linkWeg_(db, a);
     var token = db.zufall() + db.zufall(), bis = new Date(Date.parse(db.jetzt()) + LINK_TAGE * 864e5).toISOString();
     db.setze('Links', { id: db.hash(token), aufgabe: a.id, bis: bis, von: ich.id });
@@ -412,6 +446,10 @@ var AKTIONEN = {
     }
     if (req.qrText !== undefined) e.qrText = text_(req.qrText, 60) || STANDARD.qrText;
     if (req.qrZusatz !== undefined) e.qrZusatz = text_(req.qrZusatz, 40);
+    if (req.fahrtLoeschen !== undefined) {
+      pruefe([0, 30, 90].indexOf(Number(req.fahrtLoeschen)) >= 0, 'Unbekannte Einstellung.');
+      e.fahrtLoeschen = Number(req.fahrtLoeschen);
+    }
     db.setze('Einstellungen', e);
   },
 
@@ -528,6 +566,7 @@ function bericht_(db, monat) {
 function taeglich_(db) {
   var es = einstellungen_(db), heute = db.heute(), text = '';
   function d(s) { return s.split('-').reverse().join('.'); }
+  try { fahrtenAufraeumen_(db, es, heute); } catch (f) { if (typeof console !== 'undefined') console.error(f && f.stack || f); }
   try { morgens_(db, es, heute, d); } catch (f) { if (typeof console !== 'undefined') console.error(f && f.stack || f); }
   if (es.tagesmail === false) return '';
   var grenze = terminNr(heute, 'tage', 1, -3), bald = terminNr(heute, 'tage', 1, 14);
@@ -553,22 +592,51 @@ function taeglich_(db) {
   });
   return text;
 }
-/* Morgenübersicht für den Hausmeister: was heute fällig, überfällig oder dringend ist. Nicht am Wochenende. */
+/* Morgenübersicht für den Hausmeister: was heute fällig, überfällig oder dringend ist, dazu die Termine der nächsten Tage.
+   Am Wochenende kommt sie nur, wenn an dem Tag ein Termin mit Uhrzeit ansteht. */
 function morgens_(db, es, heute, d) {
   var wochentag = new Date(heute + 'T12:00:00Z').getUTCDay();
-  if (es.morgens === false || wochentag === 0 || wochentag === 6) return '';
+  if (es.morgens === false) return '';
   var offen = db.alle('Aufgaben').filter(function (a) { return a.status === 'offen'; });
+  function rang(a) { return (a.faellig || '9') + ' ' + (a.uhrzeit || '99'); }
+  function name(a) { return a.art === 'fahrt' ? 'Fahrdienst' : a.titel + (a.ort ? ' (' + a.ort + ')' : ''); }
   var dran = offen.filter(function (a) { return (a.faellig && a.faellig <= heute) || a.dringend; }).sort(function (x, y) {
-    return (y.dringend ? 1 : 0) - (x.dringend ? 1 : 0) || ((x.faellig || '9') < (y.faellig || '9') ? -1 : 1);
+    return (y.dringend ? 1 : 0) - (x.dringend ? 1 : 0) || (rang(x) < rang(y) ? -1 : 1);
   });
-  if (!dran.length) return '';
-  var text = 'Guten Morgen,\n\nheute ' + (dran.length === 1 ? 'steht 1 Aufgabe' : 'stehen ' + dran.length + ' Aufgaben') + ' an:\n' + dran.slice(0, 30).map(function (a) {
-    return '- ' + (a.dringend ? 'Dringend: ' : '') + a.titel + (a.ort ? ' (' + a.ort + ')' : '') + (a.faellig && a.faellig < heute ? ', überfällig seit ' + d(a.faellig) : '');
-  }).join('\n') + (dran.length > 30 ? '\n- und ' + (dran.length - 30) + ' weitere' : '') + '\n\nInsgesamt offen: ' + offen.length;
+  // Vorschau: morgen, freitags und am Wochenende bis einschließlich Montag
+  var bis = terminNr(heute, 'tage', 1, wochentag === 5 ? 3 : wochentag === 6 ? 2 : 1);
+  var bald = offen.filter(function (a) { return a.uhrzeit && a.faellig > heute && a.faellig <= bis; }).sort(function (x, y) { return rang(x) < rang(y) ? -1 : 1; });
+  if ((wochentag === 0 || wochentag === 6) && !dran.some(function (a) { return a.uhrzeit && a.faellig === heute; })) return '';
+  if (!dran.length && !bald.length) return '';
+  var text = 'Guten Morgen,\n\n' + (!dran.length ? 'für heute steht nichts an.' : 'heute ' + (dran.length === 1 ? 'steht 1 Aufgabe' : 'stehen ' + dran.length + ' Aufgaben') + ' an:\n' + dran.slice(0, 30).map(function (a) {
+    return '- ' + (a.dringend ? 'Dringend: ' : '') + (a.uhrzeit && a.faellig === heute ? a.uhrzeit + ' Uhr: ' : '') + name(a) + (a.faellig && a.faellig < heute ? ', überfällig seit ' + d(a.faellig) : '');
+  }).join('\n') + (dran.length > 30 ? '\n- und ' + (dran.length - 30) + ' weitere' : '')) +
+    (bald.length ? '\n\nTermine in den nächsten Tagen:\n' + bald.map(function (a) { return '- ' + wann_(a) + ': ' + name(a); }).join('\n') : '') + '\n\nInsgesamt offen: ' + offen.length;
   var ziel = db.alle('Benutzer').filter(function (b) { return b.aktiv && b.rolle === 'hausmeister'; });
-  ziel.forEach(function (b) { if (b.email) db.mail(b.email, 'Hausmeister-App: Heute ' + (dran.length === 1 ? '1 Aufgabe' : dran.length + ' Aufgaben'), text, ''); });
+  var betreff = 'Hausmeister-App: ' + (dran.length ? 'Heute ' + (dran.length === 1 ? '1 Aufgabe' : dran.length + ' Aufgaben') : 'Termine in den nächsten Tagen');
+  ziel.forEach(function (b) { if (b.email) db.mail(b.email, betreff, text, ''); });
   if (ziel.length) db.push(ziel.map(function (b) { return b.id; }));
   return text;
+}
+/* Datensparsamkeit: Ist es eingestellt, verschwinden Fahrgast, Adressen, Telefon und Texte eines Fahrdienstes einige Zeit nach der Erledigung.
+   Dass die Fahrt stattfand, wann und wer sie gefahren hat, bleibt stehen. */
+function fahrtenAufraeumen_(db, es, heute) {
+  var tage = Number(es.fahrtLoeschen) || 0;
+  if (!tage) return 0;
+  return db.sperre(function () {
+    var grenze = terminNr(heute, 'tage', 1, -tage), frei = [], n = 0;
+    db.alle('Aufgaben').forEach(function (a) {
+      if (a.art !== 'fahrt' || a.status !== 'erledigt' || (a.fahrt && a.fahrt.leer) || db.tag(a.erledigtAm) > grenze) return;
+      frei = frei.concat(alleFotos_(a));
+      a.fahrt = { gast: '', von: '', nach: '', tel: '', leer: true };
+      a.titel = 'Fahrdienst'; a.beschreibung = ''; a.erledigtNotiz = ''; a.fotos = []; a.erledigtFotos = [];
+      db.setze('Aufgaben', a);
+      db.alle('Rueckfragen').forEach(function (r) { if (r.aufgabe === a.id) db.loesche('Rueckfragen', r.id); });
+      n++;
+    });
+    if (n) { fotoFrei_(db, frei); db.revPlus(); }
+    return n;
+  });
 }
 
 function verarbeite(req, db) {
@@ -618,12 +686,12 @@ function verarbeite(req, db) {
     pruefe(!ich.pinNeu, 'Bitte zuerst eine eigene PIN festlegen.', 'PIN_NEU');
     if (a === 'sync') return req.rev === db.rev() ? { ok: true, gleich: true } : { ok: true, stand: stand_(db, ich) };
     if (a === 'foto') {
-      pruefe(db.alle('Aufgaben').some(function (x) { return alleFotos_(x).indexOf(req.id) >= 0; }), 'Dieses Foto gibt es nicht.');
+      pruefe(db.alle('Aufgaben').some(function (x) { return sieht_(x, ich) && alleFotos_(x).indexOf(req.id) >= 0; }), 'Dieses Foto gibt es nicht.');
       return { ok: true, jpeg: db.fotoLesen(req.id) };
     }
     if (a === 'archiv') {
       var grenze = text_(req.vor, 30) || new Date(Date.parse(db.jetzt()) - ARCHIV_TAGE * 864e5).toISOString(), da = {};
-      var alt = db.alle('Aufgaben').filter(function (x) { return x.status === 'erledigt' && x.erledigtAm < grenze; })
+      var alt = db.alle('Aufgaben').filter(function (x) { return x.status === 'erledigt' && x.erledigtAm < grenze && sieht_(x, ich); })
         .sort(function (x, y) { return x.erledigtAm < y.erledigtAm ? 1 : -1; });
       var teil = alt.slice(0, 60);
       teil.forEach(function (x) { da[x.id] = 1; });

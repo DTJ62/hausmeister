@@ -169,7 +169,27 @@ function rhythmus(w) {
 function termin(a) {
   if (!a.faellig) return 'Ohne Termin';
   const h = heute();
-  return a.faellig === h ? 'Heute' : a.faellig === terminNr(h, 'tage', 1, 1) ? 'Morgen' : tag(a.faellig);
+  return (a.faellig === h ? 'Heute' : a.faellig === terminNr(h, 'tage', 1, 1) ? 'Morgen' : tag(a.faellig)) + (a.uhrzeit ? ', ' + a.uhrzeit + ' Uhr' : '');
+}
+const rang = a => (a.faellig || '9') + ' ' + (a.uhrzeit || '99'); // Reihenfolge nach Tag und Uhrzeit, Termine vor Aufgaben ohne Uhrzeit
+const strecke = a => a.art === 'fahrt' && a.fahrt ? [a.fahrt.von, a.fahrt.nach].filter(Boolean).join(' → ') : '';
+const karte = adresse => 'https://www.google.com/maps/dir/?api=1&destination=' + encodeURIComponent(adresse);
+const istAdresse = t => /\d/.test(t || '') || /,/.test(t || ''); // „Klinik“ allein führt in der Karte nirgends hin
+/* Termin als Kalenderdatei. Bei Fahrdiensten ohne Namen und Telefon: Kalender liegen oft in fremden Konten. */
+function kalenderDatei(a) {
+  const pad = n => String(n).padStart(2, '0'), utc = d => d.getUTCFullYear() + pad(d.getUTCMonth() + 1) + pad(d.getUTCDate()) + 'T' + pad(d.getUTCHours()) + pad(d.getUTCMinutes()) + '00Z';
+  // Ortszeit Berlin in Weltzeit umrechnen, auch über die Zeitumstellung hinweg
+  let t = Date.parse(a.faellig + 'T' + a.uhrzeit + ':00Z');
+  for (let i = 0; i < 2; i++) {
+    const wand = new Date(t).toLocaleString('sv-SE', { timeZone: TZ }).replace(' ', 'T') + 'Z';
+    t -= Date.parse(wand) - Date.parse(a.faellig + 'T' + a.uhrzeit + ':00Z');
+  }
+  const text = v => String(v || '').replace(/\\/g, '\\\\').replace(/([;,])/g, '\\$1').replace(/\r?\n/g, '\\n'), fahrt = a.art === 'fahrt';
+  const titel = fahrt ? 'Fahrdienst: Abholung' : a.titel, ort = fahrt ? a.fahrt?.von : a.ort;
+  const mehr = fahrt ? (a.fahrt?.nach ? 'Ziel: ' + a.fahrt.nach + '. ' : '') + 'Weitere Angaben stehen in der Hausmeister-App.' : a.beschreibung;
+  return ['BEGIN:VCALENDAR', 'VERSION:2.0', 'PRODID:-//Hausmeister-App//DE', 'CALSCALE:GREGORIAN', 'METHOD:PUBLISH', 'BEGIN:VEVENT', 'UID:' + a.id + '@hausmeister-app', 'DTSTAMP:' + utc(new Date()),
+    'DTSTART:' + utc(new Date(t)), 'DTEND:' + utc(new Date(t + 36e5)), 'SUMMARY:' + text(titel), ort ? 'LOCATION:' + text(ort) : '', mehr ? 'DESCRIPTION:' + text(mehr) : '',
+    'BEGIN:VALARM', 'ACTION:DISPLAY', 'DESCRIPTION:' + text(titel), 'TRIGGER:-PT60M', 'END:VALARM', 'END:VEVENT', 'END:VCALENDAR'].filter(Boolean).join('\r\n') + '\r\n';
 }
 const intern = () => stand.ich.rolle !== 'mitarbeiter';
 const finde = id => stand.aufgaben.find(a => a.id === id) || archiv.find(a => a.id === id);
@@ -350,14 +370,17 @@ function zeichneListe() {
   const q = $('#suche').value.trim().toLowerCase();
   let l = nurUngelesen ? mitNeuen : filter === 'alle' ? alleAufgaben() : offen;
   if (bereich) l = l.filter(a => a.bereich === bereich);
-  if (q) l = l.filter(a => [a.titel, a.ort, a.beschreibung, a.bereich, wer(a.erstelltVon), a.erledigtVon && wer(a.erledigtVon)].join(' ').toLowerCase().includes(q));
+  if (q) l = l.filter(a => [a.titel, a.ort, a.beschreibung, a.bereich, a.fahrt?.gast, a.fahrt?.von, a.fahrt?.nach, wer(a.erstelltVon), a.erledigtVon && wer(a.erledigtVon)].join(' ').toLowerCase().includes(q));
   const o = l.filter(a => a.status === 'offen');
-  o.sort((a, b) => (a.faellig || '9') < (b.faellig || '9') ? -1 : (a.faellig || '9') > (b.faellig || '9') ? 1 : b.dringend - a.dringend || (a.erstelltAm < b.erstelltAm ? -1 : 1));
+  o.sort((a, b) => rang(a) < rang(b) ? -1 : rang(a) > rang(b) ? 1 : b.dringend - a.dringend || (a.erstelltAm < b.erstelltAm ? -1 : 1));
   let gruppen;
   if (filter === 'tag' && !nurUngelesen) {
     // Mein Tag: alles, was heute ansteht, von oben nach unten durchs Haus
     const dran = o.filter(a => (a.faellig && a.faellig <= h) || a.dringend || a.zustand === 'arbeit' || a.zustand === 'extern').sort((a, b) => b.dringend - a.dringend);
-    gruppen = [...ETAGEN, ''].map(e => [e || 'Ohne Stockwerk', dran.filter(a => etageVon(a) === e)]);
+    // Termine mit Uhrzeit stehen oben in der Reihenfolge des Tages, die nächsten Tage als Vorschau unten
+    const jetzt = dran.filter(a => a.uhrzeit && a.faellig === h).sort((a, b) => a.uhrzeit < b.uhrzeit ? -1 : 1), rest = dran.filter(a => !jetzt.includes(a)), woche = terminNr(h, 'tage', 1, 7);
+    gruppen = [['Termine heute', jetzt], ...[...ETAGEN, ''].map(e => [e || 'Ohne Stockwerk', rest.filter(a => etageVon(a) === e)]),
+      ['Termine der nächsten 7 Tage', o.filter(a => a.uhrzeit && a.faellig > h && a.faellig <= woche && !dran.includes(a))]];
   } else {
     const woche = terminNr(h, 'tage', 1, 7);
     const fertig = l.filter(a => a.status === 'erledigt').sort((a, b) => a.erledigtAm < b.erledigtAm ? 1 : -1);
@@ -375,9 +398,9 @@ function zeichneListe() {
 }
 function zeile(a) {
   const neu = neueFragen(a), zu = a.status === 'erledigt', n = fragenZu(a.id).length, rund = (a.punkte || []).length, zs = zu ? '' : zustandText(a);
-  const infos = [a.ort, zu ? '' : termin(a), rhythmus(a.wiederholung), rund ? `Rundgang mit ${rund} Punkten` : '',
+  const infos = [a.ort, strecke(a), zu ? '' : termin(a), rhythmus(a.wiederholung), rund ? `Rundgang mit ${rund} Punkten` : '',
     a.fotos.length ? (a.fotos.length === 1 ? '1 Foto' : a.fotos.length + ' Fotos') : '', n ? (n === 1 ? '1 Rückfrage' : n + ' Rückfragen') : ''].filter(Boolean);
-  const marken = (a.dringend && !zu ? '<span class="marke">Dringend</span> ' : '') + (zs ? `<span class="marke ruhig">${esc(zs)}</span> ` : '') + (a.vorgemerkt ? '<span class="marke ruhig">Wird noch gesendet</span> ' : '') +
+  const marken = (a.dringend && !zu ? '<span class="marke">Dringend</span> ' : '') + (a.art === 'fahrt' ? '<span class="marke ruhig">Fahrdienst</span> ' : '') + (zs ? `<span class="marke ruhig">${esc(zs)}</span> ` : '') + (a.vorgemerkt ? '<span class="marke ruhig">Wird noch gesendet</span> ' : '') +
     (neu ? `<span class="marke">${a.erstelltVon === stand.ich.id ? 'Neue Rückfrage' : 'Neue Nachricht'}</span>` : '');
   const haken = zu ? `<span class="haken zu"><i>${HAKEN}</i></span>` : !intern() ? ''
     : rund ? `<a class="haken" href="#aufgabe-${esc(a.id)}" aria-label="Rundgang ${esc(a.titel)} öffnen"><i></i></a>`
@@ -439,7 +462,7 @@ document.addEventListener('click', e => { if (e.target.closest('[data-drucken]')
 const druckKnopf = () => ALS_APP ? '<button type="button" class="zweit nichtdrucken" data-drucken>Drucken oder als PDF sichern</button>' : '<p class="klein nichtdrucken">Drucken geht in der eingerichteten App, nicht in dieser Vorschau.</p>';
 
 // neu: eintragen, melden: über den QR-Code eines Ortes, stoerung: über den QR-Code einer Anlage
-const FORMULARE = ['neu', 'melden', 'stoerung', 'bearbeiten'];
+const FORMULARE = ['neu', 'fahrt', 'melden', 'stoerung', 'bearbeiten'];
 function zeichneBlatt() {
   let ziel = ''; try { ziel = decodeURIComponent(location.hash.slice(1)); } catch {}
   const b = $('#blatt'), neu = ziel !== sicht;
@@ -489,21 +512,26 @@ function zeigeAufgabe(a, neu) {
         ${a.zustand === 'arbeit' || a.zustand === 'wartet' ? '<button type="button" class="zweit" data-zustand="">Status zurücksetzen</button>' : ''}</div>
         ${merk['wz-' + id] ? `<form id="wartetform" class="reihe" style="margin-top:10px"><input id="w-text" data-m="wartet-${esc(id)}" maxlength="120" placeholder="Worauf? Zum Beispiel Material oder Firma" aria-label="Worauf wird gewartet?" value="${esc(merk['wartet-' + id])}" style="flex:1 1 200px;width:auto"><button class="knopf">Speichern</button></form>` : ''}`;
     }
-    tun += `<section class="block abschnitt" style="margin-top:28px"><h3>Fremdfirma</h3>
+    if (a.art !== 'fahrt') tun += `<section class="block abschnitt" style="margin-top:28px"><h3>Fremdfirma</h3>
       ${merk['link-' + id] ? `<label>Link für die Firma<input readonly id="x-link" value="${esc(merk['link-' + id])}"></label>
         <p class="klein" style="margin:6px 0 10px">Die Firma sieht nur diese eine Aufgabe und kann sie mit Foto als fertig melden. Der Link gilt ${LINK_TAGE} Tage und wird nur jetzt angezeigt.</p>`
         : `<p class="klein" style="margin-bottom:10px">${linkAktiv ? `Ein Link ist aktiv bis ${esc(stempel(a.externBis))}.` : 'Ein Handwerker bekommt einen Link zu genau dieser Aufgabe, ohne Konto.'}</p>`}
       <div class="reihe" style="margin:0">${merk['link-' + id] ? '<button type="button" class="knopf" data-tun="kopieren">Link kopieren</button>' : `<button type="button" class="zweit" data-tun="link">${linkAktiv ? 'Neuen Link erstellen' : 'Link erstellen'}</button>`}
       ${linkAktiv ? '<button type="button" class="zweit" data-tun="linkweg">Link sperren</button>' : ''}</div></section>`;
   }
-  const erg = a.ergebnis || [];
+  const erg = a.ergebnis || [], ft = a.art === 'fahrt' ? a.fahrt || {} : null;
+  const weg = t => istAdresse(t) ? ` <a class="klein" href="${esc(karte(t))}" target="_blank" rel="noopener">Route in Google Maps</a>` : '';
+  const fahrt = !ft ? '' : ft.leer ? '<section class="block kasten"><h3>Fahrdienst</h3><p class="klein">Die Angaben zu dieser Fahrt wurden nach der eingestellten Frist gelöscht.</p></section>'
+    : `<section class="block kasten" id="fahrtblock"><h3>Fahrdienst</h3><dl><dt>Wann</dt><dd><strong>${esc(zu ? tag(a.faellig) + ', ' + a.uhrzeit + ' Uhr' : termin(a))}</strong></dd>${ft.gast ? `<dt>Fahrgast</dt><dd>${esc(ft.gast)}</dd>` : ''}<dt>Abholen bei</dt><dd>${esc(ft.von)}${weg(ft.von)}</dd>
+      ${ft.nach ? `<dt>Bringen nach</dt><dd>${esc(ft.nach)}${weg(ft.nach)}</dd>` : ''}${ft.tel ? `<dt>Telefon</dt><dd><a href="tel:${esc(ft.tel.replace(/[^0-9+]/g, ''))}">${esc(ft.tel)}</a></dd>` : ''}</dl>
+      <p class="klein" style="margin-top:10px">Sichtbar nur für Hausmeister, Administratoren und ${esc(wer(a.erstelltVon))}.</p></section>`;
   const html = zurueck() + `<h2>${esc(a.titel)}</h2>${(a.dringend && !zu) || (zs && !zu) ? `<p style="margin-top:8px">${a.dringend ? '<span class="marke">Dringend</span> ' : ''}${zs ? `<span class="marke ruhig">${esc(zs)}</span>` : ''}</p>` : ''}
     ${zu ? `<div class="erledigt"><strong>Erledigt</strong><br>${esc(stempel(a.erledigtAm))}<br>von ${esc(wer(a.erledigtVon))}${a.vorgemerkt ? '<p class="klein" style="margin-top:8px">Noch nicht übertragen. Die Meldung wird gesendet, sobald wieder Netz da ist.</p>' : ''}${a.erledigtNotiz ? `<p class="vor" style="margin-top:8px">${esc(a.erledigtNotiz)}</p>` : ''}</div>${bilder(a.erledigtFotos, 'Foto der Erledigung')}` : ''}
     ${zu && punkte.length ? `<ol class="punkte fertig">${punkte.map((t, i) => `<li><span>${esc(t)}</span><strong class="${erg[i]?.ok ? 'gut' : 'schlecht'}">${erg[i]?.ok ? 'In Ordnung' : 'Mangel'}</strong>${erg[i]?.notiz ? `<span class="klein">${esc(erg[i].notiz)}</span>` : ''}</li>`).join('')}</ol>` : ''}
     ${a.externAm ? `<div class="erledigt fremd"><strong>${esc(a.externName)} meldet: fertig</strong><br>${esc(stempel(a.externAm))}${a.externNotiz ? `<p class="vor" style="margin-top:8px">${esc(a.externNotiz)}</p>` : ''}</div>${bilder(a.externFotos, 'Foto der Firma')}` : ''}
-    ${a.beschreibung ? `<p class="vor block">${esc(a.beschreibung)}</p>` : ''}${bilder(a.fotos, 'Foto')}
+    ${fahrt}${a.beschreibung ? `<p class="vor block">${esc(a.beschreibung)}</p>` : ''}${bilder(a.fotos, 'Foto')}
     <dl>${a.ort ? `<dt>Ort</dt><dd>${esc(a.ort)}${ort && ort.etage !== a.ort ? `, ${esc(ort.etage)}` : ''}</dd>` : ''}${a.bereich ? `<dt>Bereich</dt><dd>${esc(a.bereich)}</dd>` : ''}
-    <dt>Termin</dt><dd>${esc(termin(a))}</dd>${a.wiederholung ? `<dt>Wiederholung</dt><dd>${esc(rhythmus(a.wiederholung))}</dd>` : ''}
+    <dt>Termin</dt><dd>${esc(zu && a.faellig ? tag(a.faellig) + (a.uhrzeit ? ', ' + a.uhrzeit + ' Uhr' : '') : termin(a))}${!zu && a.uhrzeit ? ' <button type="button" class="linkknopf" data-tun="kalender" style="min-height:0;margin-left:6px">In den Kalender eintragen</button>' : ''}</dd>${a.wiederholung ? `<dt>Wiederholung</dt><dd>${esc(rhythmus(a.wiederholung))}</dd>` : ''}
     ${anlage ? `<dt>Anlage</dt><dd>${intern() ? `<a href="#anlage-${esc(anlage.id)}">${esc(anlage.name)}</a>` : esc(anlage.name)}</dd>` : ''}
     <dt>Erstellt von</dt><dd>${esc(wer(a.erstelltVon))}, ${esc(stempel(a.erstelltAm))}</dd></dl>
     ${tun}
@@ -571,7 +599,13 @@ function zeigeAufgabe(a, neu) {
       catch { $('#x-link').select(); melde('Bitte den markierten Link von Hand kopieren.'); }
       return;
     }
-    const text = a.wiederholung && !zu ? 'Diese Aufgabe und alle künftigen Termine löschen? Rückfragen und Fotos werden mitgelöscht.' : 'Diese Aufgabe mit Rückfragen und Fotos endgültig löschen?';
+    if (was === 'kalender') {
+      const u = URL.createObjectURL(new Blob([kalenderDatei(a)], { type: 'text/calendar;charset=utf-8' })), l = document.createElement('a');
+      l.href = u; l.download = `${a.art === 'fahrt' ? 'Fahrdienst' : 'Termin'} ${a.faellig}.ics`; document.body.append(l); l.click(); l.remove(); setTimeout(() => URL.revokeObjectURL(u), 20000);
+      return;
+    }
+    const absage = !zu && a.uhrzeit && a.faellig >= heute() ? ' Der Hausmeister bekommt eine Nachricht, dass der Termin entfällt.' : '';
+    const text = (a.wiederholung && !zu ? 'Diese Aufgabe und alle künftigen Termine löschen? Rückfragen und Fotos werden mitgelöscht.' : 'Diese Aufgabe mit Rückfragen und Fotos endgültig löschen?') + absage;
     if (await frage(text, 'Löschen')) mitKnopf(k, async () => { await api('aufgabeLoeschen', { id }); archiv = archiv.filter(x => x.id !== id); raeumeAuf(id); geheZu('liste'); melde('Aufgabe gelöscht.'); });
   });
 }

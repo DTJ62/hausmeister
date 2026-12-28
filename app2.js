@@ -10,7 +10,7 @@ function zeichneSchnell(behalte) {
   const offen = behalte && zeile && !zeile.hidden ? { alt: schnellAlt, text: $('#f-schnellneu').value } : null;
   if (!admin) schnellModus = false;
   schnellAlt = null;
-  w.hidden = !l.length && !admin;
+  w.hidden = (!l.length && !admin) || !!$('#f-fahrt')?.checked; // bei einem Fahrdienst passen die Vorschläge nicht
   w.innerHTML = `<div class="chips" id="f-schnell" role="group" aria-label="Schnellmeldungen">${l.map((s, i) => schnellModus
       ? `<span class="chip teil"><button type="button" data-aendern="${i}" aria-label="${esc(s)} ändern">${esc(s)}</button><button type="button" class="x" data-weg="${i}" aria-label="${esc(s)} löschen"><span aria-hidden="true">×</span></button></span>`
       : `<button type="button" class="zweit" data-nimm="${i}">${esc(s)}</button>`).join('')}${admin && !schnellModus ? '<button type="button" class="leerchip" id="f-schnellplus">+ Neu</button>' : ''}</div>
@@ -137,7 +137,7 @@ function sortierbar(w) {
 
 function zeigeFormular(art, zielId) {
   const b = $('#blatt'); letztesBlatt = '';
-  const a = art === 'bearbeiten' ? stand.aufgaben.find(x => x.id === zielId) : null;
+  const a = art === 'bearbeiten' ? stand.aufgaben.find(x => x.id === zielId) : null, ft = a?.fahrt || {};
   if (art === 'bearbeiten' && !a) { formular = null; b.innerHTML = zurueck() + '<p class="leer">Diese Aufgabe gibt es nicht mehr.</p>'; return; }
   const v = (art === 'neu' && vorgabe) || {}; vorgabe = null;
   const qrOrt = art === 'melden' ? stand.orte.find(o => o.id === zielId) : null;
@@ -148,10 +148,18 @@ function zeigeFormular(art, zielId) {
   const orte = [...new Set([...stand.orte.map(o => o.name), ...stand.aufgaben.map(x => x.ort).filter(Boolean)])].sort((x, y) => x.localeCompare(y, 'de'));
   const bereiche = [...new Set([...es.bereiche, a?.bereich].filter(Boolean))], punkte = (a?.punkte || []).join('\n');
   const anlage = stand.anlagen.find(x => x.id === f.anlageId);
-  b.innerHTML = zurueck('Abbrechen') + `<form id="aufgabenform"><h2>${a ? 'Aufgabe bearbeiten' : stoer ? 'Störung melden: ' + esc(stoer.name) : qrOrt ? 'Mangel melden' : 'Aufgabe eintragen'}</h2>
+  const mitFahrt = !stoer && !qrOrt; // Fahrdienste gehören nicht zu einer Meldung an Ort oder Anlage
+  b.innerHTML = zurueck('Abbrechen') + `<form id="aufgabenform"><h2 id="f-kopf">${a ? 'Aufgabe bearbeiten' : stoer ? 'Störung melden: ' + esc(stoer.name) : qrOrt ? 'Mangel melden' : 'Aufgabe eintragen'}</h2>
+    ${mitFahrt ? `<label class="schalter"><input type="checkbox" id="f-fahrt" ${art === 'fahrt' || a?.art === 'fahrt' ? 'checked' : ''}>Fahrdienst: jemanden abholen oder bringen</label>` : ''}
     ${!a && !stoer ? '<div id="f-schnellfeld" class="feld" style="font-weight:400"></div>' : ''}
-    <label>${stoer ? 'Was ist das Problem?' : 'Was ist zu tun?'}<input id="f-titel" maxlength="${stoer ? 120 - stoer.name.length - 2 : 120}" required value="${esc(a?.titel ?? v.titel)}"></label>
-    <label>Ort<input id="f-ort" maxlength="120" list="orte" value="${esc(a?.ort ?? qrOrt?.name ?? stoer?.ort ?? v.ort)}"><datalist id="orte">${orte.map(o => `<option value="${esc(o)}">`).join('')}</datalist><small id="f-orthinweis" aria-live="polite"></small></label>
+    <label><span id="f-titeltext">${stoer ? 'Was ist das Problem?' : 'Was ist zu tun?'}</span><input id="f-titel" maxlength="${stoer ? 120 - stoer.name.length - 2 : 120}" required value="${esc(a?.art === 'fahrt' && a.titel === 'Fahrdienst' ? '' : a?.titel ?? v.titel)}"></label>
+    ${mitFahrt ? `<div id="f-fahrtfeld" class="kasten" style="display:grid;gap:14px">
+      <label>Wen abholen?<small>Für Patienten genügt ein Kürzel oder die Patientennummer.</small><input id="f-gast" maxlength="80" autocomplete="off" value="${esc(ft.gast)}"></label>
+      <label>Abholen bei<input id="f-von" maxlength="160" autocomplete="off" placeholder="Straße, Hausnummer, Ort" value="${esc(ft.von)}"></label>
+      <label>Bringen nach<input id="f-nach" maxlength="160" autocomplete="off" value="${esc(a?.art === 'fahrt' ? ft.nach : 'Klinik')}"></label>
+      <label>Telefon für Rückfragen unterwegs<input id="f-tel" type="tel" maxlength="40" autocomplete="off" value="${esc(ft.tel)}"></label>
+      <p class="klein">Fahrdienste sehen nur der Hausmeister, die Administratoren und wer sie eingetragen hat. In E-Mails steht nur der Termin.</p></div>` : ''}
+    <label id="f-ortfeld">Ort<input id="f-ort" maxlength="120" list="orte" value="${esc(a?.ort ?? qrOrt?.name ?? stoer?.ort ?? v.ort)}"><datalist id="orte">${orte.map(o => `<option value="${esc(o)}">`).join('')}</datalist><small id="f-orthinweis" aria-live="polite"></small></label>
     ${bereiche.length ? `<label>Bereich<select id="f-bereich"><option value="">Kein Bereich</option>${bereiche.map(x => `<option>${esc(x)}</option>`).join('')}</select></label>` : ''}
     <label>Beschreibung<textarea id="f-text" maxlength="2000">${esc(a?.beschreibung)}</textarea></label>
     ${Sprache && ALS_APP ? '<button type="button" class="zweit" id="f-mic" style="justify-self:start;margin-top:-8px">Diktieren</button>' : ''}
@@ -159,24 +167,48 @@ function zeigeFormular(art, zielId) {
       <div class="reihe" style="margin-top:4px"><button type="button" class="zweit" id="nurhandy">Foto aufnehmen</button><button type="button" class="zweit" id="f-waehlen">Bild auswählen</button></div>
       <input type="file" id="f-kamera" accept="image/*" capture="environment" hidden><input type="file" id="f-datei" accept="image/*" multiple hidden></div>
     <div class="zwei"><label><span id="f-datumtext">Termin</span><input id="f-datum" type="date" value="${esc(a?.faellig ?? v.faellig)}"></label>
-    <label>Wiederholung<select id="f-wdh"><option value="">Einmalig</option><option value="wochen">Wöchentlich</option><option value="monate">Monatlich</option><option value="frei">Eigener Zeitraum</option></select></label></div>
+    <label><span id="f-zeittext">Uhrzeit (optional)</span><input id="f-zeit" type="time" value="${esc(a?.uhrzeit)}"></label></div>
+    <p class="klein" id="f-terminhinweis" aria-live="polite" style="margin-top:-8px" hidden></p>
+    <label>Wiederholung<select id="f-wdh"><option value="">Einmalig</option><option value="wochen">Wöchentlich</option><option value="monate">Monatlich</option><option value="frei">Eigener Zeitraum</option></select></label>
     <div class="serie" id="f-frei"><span>Alle</span><input id="f-n" type="number" inputmode="numeric" min="1" max="365" aria-label="Anzahl" value="${w?.n || 2}"><select id="f-einheit" aria-label="Einheit"><option value="tage">Tage</option><option value="wochen">Wochen</option><option value="monate">Monate</option></select></div>
     <label class="schalter"><input type="checkbox" id="f-dringend" ${a?.dringend ? 'checked' : ''}>Dringend</label>
-    ${intern() ? `<label class="schalter"><input type="checkbox" id="f-rund" ${punkte ? 'checked' : ''}>Rundgang mit Checkliste</label>
+    ${intern() ? `<label class="schalter" id="f-rundwahl"><input type="checkbox" id="f-rund" ${punkte ? 'checked' : ''}>Rundgang mit Checkliste</label>
       <div id="f-rundfeld" class="kasten" style="display:grid;gap:14px"><label>Prüfpunkte<small>Ein Punkt je Zeile. Beim Rundgang wird jeder Punkt mit „In Ordnung“ oder „Mangel“ bewertet.</small><textarea id="f-punkte" maxlength="6000" style="min-height:130px">${esc(punkte)}</textarea></label>
       <label>Beispiel einfügen<select id="f-beispiel"><option value="">Auswählen</option>${Object.keys(RUNDGAENGE).map(n => `<option>${esc(n)}</option>`).join('')}</select></label></div>` : ''}
     ${anlage && f.wartung ? `<p class="klein">Wartung für die Anlage „${esc(anlage.name)}“. Mit der Erledigung rückt deren nächster Termin automatisch weiter.</p>` : ''}
     <p class="fehler" role="alert"></p><p class="klein">Ersteller: ${esc(a ? wer(a.erstelltVon) : stand.ich.name)}</p>
-    <button class="knopf">${a ? 'Änderungen speichern' : 'Aufgabe speichern'}</button></form>`;
+    <button class="knopf" id="f-los">${a ? 'Änderungen speichern' : 'Aufgabe speichern'}</button></form>`;
   $('#f-wdh').value = wahl; $('#f-einheit').value = w?.einheit || 'wochen';
   const bw = $('#f-bereich');
   if (bw) { bw.value = a?.bereich || qrOrt?.bereich || ''; bw.onchange = () => f.bereichFest = true; }
+  const istFahrt = () => !!$('#f-fahrt')?.checked;
   const serie = () => {
-    const x = $('#f-wdh').value;
-    $('#f-frei').hidden = x !== 'frei'; $('#f-datumtext').textContent = x ? 'Erster Termin' : 'Termin (optional)';
-    $('#f-datum').required = !!x; if (x && !$('#f-datum').value) $('#f-datum').value = heute();
+    const x = $('#f-wdh').value, fahrt = istFahrt(), zeit = $('#f-zeit').value;
+    $('#f-frei').hidden = x !== 'frei'; $('#f-datumtext').textContent = x ? 'Erster Termin' : fahrt || zeit ? 'Termin' : 'Termin (optional)';
+    $('#f-zeittext').textContent = fahrt ? 'Uhrzeit der Abholung' : 'Uhrzeit (optional)';
+    $('#f-datum').required = !!x || fahrt || !!zeit; $('#f-zeit').required = fahrt; if (x && !$('#f-datum').value) $('#f-datum').value = heute();
   };
-  $('#f-wdh').onchange = serie; serie();
+  // Zeigt, was an dem Tag schon mit Uhrzeit eingetragen ist, damit sich nichts überschneidet
+  const terminHinweis = () => {
+    const d = $('#f-datum').value, h = $('#f-terminhinweis');
+    const da = d ? stand.aufgaben.filter(x => x.status === 'offen' && x.id !== f.id && x.uhrzeit && x.faellig === d).sort((x, y) => x.uhrzeit < y.uhrzeit ? -1 : 1) : [];
+    h.hidden = !da.length || !(istFahrt() || $('#f-zeit').value);
+    h.textContent = 'An diesem Tag schon eingetragen: ' + da.slice(0, 6).map(x => x.uhrzeit + ' Uhr ' + (x.art === 'fahrt' ? 'Fahrdienst' : x.titel)).join(', ');
+  };
+  const fahrtAnsicht = () => {
+    const fahrt = istFahrt(), aus = (sel, weg) => { const e = $(sel); if (e) e.hidden = weg; };
+    aus('#f-fahrtfeld', !fahrt); aus('#f-ortfeld', fahrt); aus('#f-rundwahl', fahrt);
+    if (fahrt && $('#f-rund')) { $('#f-rund').checked = false; $('#f-rundfeld').hidden = true; }
+    zeichneSchnell();
+    if ($('#f-von')) $('#f-von').required = fahrt;
+    $('#f-titel').required = !fahrt; $('#f-titel').placeholder = fahrt ? 'Fahrdienst' : '';
+    $('#f-titeltext').textContent = fahrt ? 'Bezeichnung (optional)' : stoer ? 'Was ist das Problem?' : 'Was ist zu tun?';
+    if (mitFahrt) $('#f-kopf').textContent = a ? (fahrt ? 'Fahrdienst bearbeiten' : 'Aufgabe bearbeiten') : fahrt ? 'Fahrdienst eintragen' : 'Aufgabe eintragen';
+    if (!a && !$('#f-los').disabled) $('#f-los').textContent = fahrt ? 'Fahrdienst speichern' : 'Aufgabe speichern';
+    serie(); terminHinweis();
+  };
+  $('#f-wdh').onchange = serie; $('#f-datum').oninput = $('#f-zeit').oninput = () => { serie(); terminHinweis(); };
+  if ($('#f-fahrt')) $('#f-fahrt').onchange = fahrtAnsicht;
   // Ort erkennen: Stockwerk und Bereich übernehmen, auf schon offene Meldungen hinweisen
   const ortHinweis = () => {
     const t = $('#f-ort').value.trim().toLowerCase(), o = stand.orte.find(x => x.name.toLowerCase() === t);
@@ -186,7 +218,7 @@ function zeigeFormular(art, zielId) {
     $('#f-orthinweis').textContent = [o ? o.etage : '', gleich.length ? `Hier ${gleich.length === 1 ? 'ist schon 1 Meldung' : 'sind schon ' + gleich.length + ' Meldungen'} offen: ${gleich.slice(0, 3).map(x => x.titel).join(', ')}` : ''].filter(Boolean).join(' · ');
   };
   $('#f-ort').oninput = ortHinweis; ortHinweis();
-  schnellModus = false; zeichneSchnell();
+  schnellModus = false; zeichneSchnell(); fahrtAnsicht();
   if ($('#f-rund')) {
     const rund = () => $('#f-rundfeld').hidden = !$('#f-rund').checked;
     $('#f-rund').onchange = rund; rund();
@@ -210,14 +242,15 @@ function zeigeFormular(art, zielId) {
     if (f.arbeitet) { fe.textContent = 'Bitte einen Moment, ein Foto wird noch verarbeitet.'; return; }
     fe.textContent = ''; k.disabled = true; const t = k.textContent; k.textContent = 'Wird gespeichert';
     // Bei einer Störung steht die Anlage vorn im Titel, damit die Liste für sich spricht
-    const eingabe = $('#f-titel').value.trim(), titel = stoer && !eingabe.toLowerCase().startsWith(stoer.name.toLowerCase()) ? stoer.name + ': ' + eingabe : eingabe;
-    const aufgabe = { id: f.id, titel, ort: $('#f-ort').value, ortId: f.ortId, bereich: bw ? bw.value : '', beschreibung: $('#f-text').value, faellig: $('#f-datum').value,
+    const fahrt = istFahrt(), eingabe = $('#f-titel').value.trim() || (fahrt ? 'Fahrdienst' : ''), titel = stoer && !eingabe.toLowerCase().startsWith(stoer.name.toLowerCase()) ? stoer.name + ': ' + eingabe : eingabe;
+    const aufgabe = { id: f.id, titel, ort: fahrt ? '' : $('#f-ort').value, ortId: fahrt ? '' : f.ortId, bereich: bw ? bw.value : '', beschreibung: $('#f-text').value, faellig: $('#f-datum').value, uhrzeit: $('#f-zeit').value,
       dringend: $('#f-dringend').checked, fotos: f.fotos, anlageId: f.anlageId, wartung: f.wartung,
-      punkte: $('#f-rund')?.checked ? $('#f-punkte').value.split('\n') : [],
+      fahrt: fahrt ? { gast: $('#f-gast').value, von: $('#f-von').value, nach: $('#f-nach').value, tel: $('#f-tel').value } : null,
+      punkte: !fahrt && $('#f-rund')?.checked ? $('#f-punkte').value.split('\n') : [],
       wiederholung: !x ? null : x === 'frei' ? { n: +$('#f-n').value, einheit: $('#f-einheit').value } : { n: 1, einheit: x } };
     try {
       await api('aufgabeSpeichern', { neu: f.neu, basis: f.basis, aufgabe }, 90);
-      melde('Aufgabe gespeichert.');
+      melde(fahrt ? 'Fahrdienst gespeichert.' : 'Aufgabe gespeichert.');
       if (formular === f) geheZu('aufgabe-' + f.id);
     } catch (fehler) {
       if (fehler.netz && f.neu) { // ohne Netz merken und später senden
